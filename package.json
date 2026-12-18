@@ -1,10 +1,11 @@
 {
   "name": "leetion",
   "version": "1.1.6",
-  "description": "**LeetCode to Notion** — Save your LeetCode problems and solutions directly to your Notion database with one click.",
+  "description": "**LeetCode to Notion** \u2014 Save your LeetCode problems and solutions directly to your Notion database with one click.",
   "main": "background.js",
   "scripts": {
-    "test": "node --test \"tests/**/*.test.mjs\""
+    "test": "node --test \"tests/**/*.test.mjs\"",
+    "test:live": "node tests/live/leetcode-live.mjs"
   },
   "keywords": [],
   "author": "",

@@ -1,0 +1,42 @@
+# Daily check that Leetion still works against the real LeetCode.
+# Runs the popup's own lookup code (tests/live/leetcode-live.mjs). If LeetCode
+# changes something Leetion needs, this fails and opens (or comments on) one
+# issue, so a break is noticed the same day instead of from 1-star reviews.
+name: LeetCode live check
+
+on:
+  schedule:
+    - cron: "17 14 * * *" # every day, 14:17 UTC
+  workflow_dispatch: # "Run workflow" button for a manual check
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  live-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Unit tests
+        run: npm test
+      - name: Live LeetCode check
+        id: live
+        run: npm run test:live 2>&1 | tee live.log
+      - name: Open or update an issue on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="LeetCode live check failing"
+          body="$(printf 'The daily check failed. Leetion may be broken for users right now.\n\nRun: %s\n\n```\n%s\n```' "$RUN_URL" "$(tail -40 live.log 2>/dev/null)")"
+          existing=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi
