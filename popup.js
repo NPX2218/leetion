@@ -169,10 +169,8 @@ const DOM = {
     codeLanguage: document.getElementById("code-language"),
     refreshBtn: document.getElementById("btn-refresh-code"),
     questionPreview: document.getElementById("question-preview"),
-    statsContainer: document.getElementById("problem-stats"),
-    statAcceptance: document.getElementById("stat-acceptance"),
-    statSubmissions: document.getElementById("stat-submissions"),
-    statAttempts: document.getElementById("stat-attempts"),
+    metaExtra: document.getElementById("problem-meta-extra"),
+    topics: document.getElementById("problem-topics"),
     // Empty/filled state containers
     codeEmpty: document.getElementById("code-empty"),
     codeFilled: document.getElementById("code-filled"),
@@ -186,6 +184,15 @@ const DOM = {
     saveQuestionToggle: document.getElementById("input-save-question"),
     codeDetectedIcon: document.getElementById("code-detected-icon"),
     cardCode: document.getElementById("card-code"),
+  },
+  profile: {
+    card: document.getElementById("profile-card"),
+    avatar: document.getElementById("profile-avatar"),
+    name: document.getElementById("profile-name"),
+    sub: document.getElementById("profile-sub"),
+    streak: document.getElementById("profile-streak"),
+    streakCount: document.getElementById("profile-streak-count"),
+    heatmap: document.getElementById("heatmap"),
   },
   snapshots: {
     btn: document.getElementById("btn-snapshot"),
@@ -397,7 +404,7 @@ async function checkCurrentTab() {
 
     if (isLeetCode) {
       showView("main");
-      await scrapeProblemData(tab.id);
+      await Promise.all([scrapeProblemData(tab.id), loadProfile(tab)]);
     } else {
       showView("not-leetcode");
     }
@@ -486,7 +493,7 @@ async function extractProblemDataFromPage() {
         },
         body: JSON.stringify({
           query:
-            "query leetionQuestion($titleSlug: String!) { question(titleSlug: $titleSlug) { questionFrontendId title difficulty topicTags { name } } }",
+            "query leetionQuestion($titleSlug: String!) { question(titleSlug: $titleSlug) { questionFrontendId title difficulty topicTags { name } stats } }",
           variables: { titleSlug: slug },
         }),
       });
@@ -496,6 +503,11 @@ async function extractProblemDataFromPage() {
         data.title = q.title || null;
         data.difficulty = q.difficulty || null;
         data.scrapedTags = (q.topicTags || []).map((t) => t.name);
+        try {
+          data.acceptanceRate = JSON.parse(q.stats || "{}").acRate || null;
+        } catch (e) {
+          data.acceptanceRate = null;
+        }
       }
     } catch (e) {
       console.log("Leetion: GraphQL lookup failed, using page scraping:", e);
@@ -740,6 +752,178 @@ async function extractProblemDataFromPage() {
   return data;
 }
 
+// LEETCODE PROFILE + 30-DAY HEATMAP
+
+/*
+ * The profile card (avatar, username, streak, last 30 days) is cached in
+ * chrome.storage.sync so it shows instantly and follows the user's Chrome
+ * sign-in to their other devices. It's refreshed from the LeetCode tab at most
+ * once per PROFILE_REFRESH_MS, so opening the popup repeatedly doesn't call
+ * LeetCode each time (Dec 2026 request). Streak and heatmap change daily, so
+ * refreshing only every few days would show stale numbers.
+ */
+const PROFILE_REFRESH_MS = 60 * 60 * 1000;
+const PROFILE_CACHE_KEY = "leetcodeProfile";
+const HEATMAP_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+// Minimum submissions in a day for heatmap shades 1-4 (0 = empty cell).
+const HEATMAP_LEVELS = [1, 3, 6, 10];
+
+/**
+ * Turns LeetCode's submissionCalendar ({"<unix seconds>": count}) into the
+ * last 30 days (oldest first), their total, and the current streak.
+ * LeetCode groups submissions by UTC day, so these days are UTC days too,
+ * matching the user's LeetCode profile page.
+ * The streak counts back from today, or from yesterday if nothing is in yet
+ * today (the streak isn't broken until the day ends). The calendar covers the
+ * last 12 months, so streaks longer than that are capped there.
+ */
+function summarizeCalendar(calendar, nowMs) {
+  const byDay = new Map();
+  for (const [seconds, count] of Object.entries(calendar || {})) {
+    const day = Math.floor(Number(seconds) / 86400);
+    byDay.set(day, (byDay.get(day) || 0) + (Number(count) || 0));
+  }
+  const today = Math.floor(nowMs / DAY_MS);
+  const countOn = (day) => byDay.get(day) || 0;
+
+  const days = [];
+  for (let i = HEATMAP_DAYS - 1; i >= 0; i--) days.push(countOn(today - i));
+
+  let streak = 0;
+  for (let day = countOn(today) > 0 ? today : today - 1; countOn(day) > 0; day--)
+    streak++;
+
+  return {
+    days,
+    endDate: new Date(today * DAY_MS).toISOString().slice(0, 10),
+    total: days.reduce((a, b) => a + b, 0),
+    streak,
+  };
+}
+
+/**
+ * Injected into the LeetCode tab (MAIN world) by loadProfile. Asks LeetCode's
+ * API who is signed in and for their submission calendar. With a cached
+ * username that's one request; the first time (or after switching accounts)
+ * it takes two, since the calendar query needs the username.
+ * Only leetcode.com: leetcode.cn's API doesn't have these fields.
+ * @returns {Promise<null|{signedIn: boolean, username?: string, avatar?: string, calendar?: Object}>}
+ *   null when the request failed (keep showing the cache).
+ */
+async function fetchLeetCodeProfileFromPage(cachedUsername) {
+  if (location.hostname !== "leetcode.com") return null;
+  const csrf = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/)?.[1];
+  const ask = async (query, variables) => {
+    const res = await fetch("/graphql", {
+      method: "POST",
+      credentials: "include",
+      signal: AbortSignal.timeout(5000),
+      headers: {
+        "Content-Type": "application/json",
+        ...(csrf ? { "x-csrftoken": csrf } : {}),
+      },
+      body: JSON.stringify({ query, variables }),
+    });
+    return (await res.json())?.data;
+  };
+  const calendarField =
+    "matchedUser(username: $username) { userCalendar { submissionCalendar } }";
+  const whoAmI = "userStatus { isSignedIn username avatar }";
+
+  try {
+    const data = cachedUsername
+      ? await ask(`query leetionProfile($username: String!) { ${whoAmI} ${calendarField} }`, { username: cachedUsername })
+      : await ask(`query leetionProfile { ${whoAmI} }`, {});
+    const me = data?.userStatus;
+    if (!me) return null;
+    if (!me.isSignedIn) return { signedIn: false };
+
+    let calendarJson = data.matchedUser?.userCalendar?.submissionCalendar;
+    if (me.username !== cachedUsername) {
+      const again = await ask(`query leetionCalendar($username: String!) { ${calendarField} }`, { username: me.username });
+      calendarJson = again?.matchedUser?.userCalendar?.submissionCalendar;
+    }
+    return {
+      signedIn: true,
+      username: me.username,
+      avatar: me.avatar || null,
+      calendar: JSON.parse(calendarJson || "{}"),
+    };
+  } catch (e) {
+    console.log("Leetion: profile lookup failed:", e);
+    return null;
+  }
+}
+
+/**
+ * Shows the cached profile right away, then refreshes it from the LeetCode tab
+ * when the cache is missing or older than PROFILE_REFRESH_MS.
+ */
+async function loadProfile(tab) {
+  let cached = null;
+  try {
+    cached = (await chrome.storage.sync.get([PROFILE_CACHE_KEY]))[PROFILE_CACHE_KEY] || null;
+    if (cached) renderProfile(cached);
+    if (cached && Date.now() - cached.fetchedAt < PROFILE_REFRESH_MS) return;
+
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: fetchLeetCodeProfileFromPage,
+      args: [cached?.username || null],
+      world: "MAIN",
+    });
+    const found = results?.[0]?.result;
+    if (!found || typeof found.signedIn !== "boolean") return;
+    if (!found.signedIn) {
+      // Signed out on this browser: hide the card, but leave the synced cache
+      // alone so other devices still show it.
+      renderProfile(null);
+      return;
+    }
+    const now = Date.now();
+    const profile = {
+      username: found.username,
+      avatar: found.avatar,
+      ...summarizeCalendar(found.calendar, now),
+      fetchedAt: now,
+    };
+    await chrome.storage.sync.set({ [PROFILE_CACHE_KEY]: profile });
+    renderProfile(profile);
+  } catch (error) {
+    console.error("Error loading LeetCode profile:", error);
+  }
+}
+
+/** Fills the profile card, or hides it when there's no profile. */
+function renderProfile(profile) {
+  const P = DOM.profile;
+  P.card.classList.toggle("hidden", !profile);
+  if (!profile) return;
+
+  P.name.textContent = profile.username;
+  if (profile.avatar) P.avatar.src = profile.avatar;
+  P.sub.textContent = `${profile.total} submission${profile.total === 1 ? "" : "s"} in the last ${profile.days.length} days`;
+  P.streakCount.textContent = String(profile.streak);
+  P.streak.classList.toggle("cold", profile.streak === 0);
+
+  P.heatmap.replaceChildren();
+  const endMs = Date.parse(`${profile.endDate}T00:00:00Z`);
+  profile.days.forEach((count, i) => {
+    const daysAgo = profile.days.length - 1 - i;
+    const cell = document.createElement("div");
+    const level = HEATMAP_LEVELS.filter((min) => count >= min).length;
+    cell.className = `heatmap-cell level-${level}${daysAgo === 0 ? " today" : ""}`;
+    const label = new Date(endMs - daysAgo * DAY_MS).toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+      timeZone: "UTC",
+    });
+    cell.title = `${label}: ${count} submission${count === 1 ? "" : "s"}`;
+    P.heatmap.appendChild(cell);
+  });
+}
+
 /**
  * Auto-selects tags based on scraped data.
  * @param {string[]} scrapedTags - Tags from page
@@ -766,14 +950,16 @@ function autoSelectScrapedTags(scrapedTags) {
  */
 function updateProblemUI() {
   if (problemData.number)
-    DOM.problem.number.textContent = `#${problemData.number}`;
+    DOM.problem.number.textContent = `${problemData.number}.`;
   if (problemData.title) DOM.problem.title.textContent = problemData.title;
 
   if (problemData.difficulty) {
     DOM.problem.difficulty.textContent = problemData.difficulty;
     DOM.problem.difficulty.className =
-      "difficulty-badge " + problemData.difficulty.toLowerCase();
+      "difficulty-text " + problemData.difficulty.toLowerCase();
   }
+  renderProblemMeta();
+  renderTopicChips(problemData.scrapedTags);
 
   // Handle CODE empty/filled states
   if (problemData.code) {
@@ -843,7 +1029,6 @@ function updateProblemUI() {
   }
 
   // Update problem stats if available
-  updateProblemStats();
 }
 
 /**
@@ -1467,10 +1652,40 @@ async function revisitProblem() {
  * Updates the attempt count display.
  */
 function updateAttemptDisplay() {
-  const attemptSpan =
-    DOM.problem.statAttempts?.querySelector("span:last-child");
-  if (attemptSpan) {
-    attemptSpan.textContent = userAttemptCount.toString();
+  renderProblemMeta();
+}
+
+/**
+ * The line under the title: "Easy · 75.5% acceptance · 3 attempts".
+ * Difficulty has its own colored span; this fills in the rest.
+ */
+function renderProblemMeta() {
+  const parts = [];
+  if (problemData.acceptanceRate)
+    parts.push(`${problemData.acceptanceRate} acceptance`);
+  if (userAttemptCount > 0)
+    parts.push(`${userAttemptCount} attempt${userAttemptCount === 1 ? "" : "s"}`);
+  const lead = problemData.difficulty && parts.length ? " · " : "";
+  DOM.problem.metaExtra.textContent = lead + parts.join(" · ");
+}
+
+// Chips past this many collapse into "+N" so the card stays one or two rows.
+const MAX_TOPIC_CHIPS = 4;
+
+/** Topic tags as gray chips under the problem title. */
+function renderTopicChips(topics) {
+  const box = DOM.problem.topics;
+  box.replaceChildren();
+  const list = topics || [];
+  box.classList.toggle("hidden", list.length === 0);
+  const shown = list.slice(0, MAX_TOPIC_CHIPS);
+  if (list.length > MAX_TOPIC_CHIPS) shown.push(`+${list.length - MAX_TOPIC_CHIPS}`);
+  for (const name of shown) {
+    const chip = document.createElement("span");
+    chip.className = "topic-chip";
+    chip.textContent = name;
+    if (name.startsWith("+")) chip.title = list.slice(MAX_TOPIC_CHIPS).join(", ");
+    box.appendChild(chip);
   }
 }
 
@@ -1511,40 +1726,6 @@ function suggestComplexity() {
   } else if (DOM.complexity.suggestion) {
     DOM.complexity.suggestion.classList.add("hidden");
   }
-}
-
-/**
- * Updates problem stats display.
- */
-function updateProblemStats() {
-  if (problemData.acceptanceRate || problemData.totalSubmissions) {
-    DOM.problem.statsContainer?.classList.remove("hidden");
-
-    if (problemData.acceptanceRate) {
-      const accSpan =
-        DOM.problem.statAcceptance?.querySelector("span:last-child");
-      if (accSpan) accSpan.textContent = problemData.acceptanceRate;
-    }
-
-    if (problemData.totalSubmissions) {
-      const subSpan =
-        DOM.problem.statSubmissions?.querySelector("span:last-child");
-      if (subSpan)
-        subSpan.textContent = formatNumber(problemData.totalSubmissions);
-    }
-
-    const attSpan = DOM.problem.statAttempts?.querySelector("span:last-child");
-    if (attSpan) attSpan.textContent = userAttemptCount.toString();
-  }
-}
-
-/**
- * Formats large numbers with K/M suffix.
- */
-function formatNumber(num) {
-  if (num >= 1000000) return (num / 1000000).toFixed(1) + "M";
-  if (num >= 1000) return (num / 1000).toFixed(1) + "K";
-  return num.toString();
 }
 
 // CODE SNAPSHOTS

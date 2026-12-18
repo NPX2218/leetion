@@ -341,62 +341,35 @@
 
         <main class="main-content">
           <!-- Problem Info Card -->
+          <!-- LeetCode profile + last 30 days (filled from cache, refreshed from the LeetCode tab) -->
+          <article class="card profile-card hidden" id="profile-card">
+            <div class="profile-row">
+              <img id="profile-avatar" class="profile-avatar" alt="" />
+              <div class="profile-text">
+                <div id="profile-name" class="profile-name"></div>
+                <div id="profile-sub" class="profile-sub"></div>
+              </div>
+              <span id="profile-streak" class="profile-streak" title="Days in a row with a submission">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M12 2c1 3.5-1.5 5.5-1.5 8.5 0 1.4.9 2.5 2 2.5s2-1 2-2.4c0-.9-.3-1.7-.6-2.4C16.6 9.6 19 12.5 19 15.5 19 19.1 15.9 22 12 22s-7-2.9-7-6.5C5 10.4 9.9 7.8 12 2z" />
+                </svg>
+                <span id="profile-streak-count">0</span>
+              </span>
+            </div>
+            <div id="heatmap" class="heatmap" aria-label="Submissions in the last 30 days"></div>
+          </article>
+
+          <!-- Problem Info Card -->
           <article class="card" id="card-problem-info">
-            <div class="problem-header">
-              <span id="problem-number" class="problem-number">#--</span>
-              <span id="problem-difficulty" class="difficulty-badge">--</span>
+            <h2 class="problem-title">
+              <span id="problem-number" class="problem-number"></span>
+              <span id="problem-title">Loading problem...</span>
+            </h2>
+            <div class="problem-meta">
+              <span id="problem-difficulty" class="difficulty-text"></span>
+              <span id="problem-meta-extra"></span>
             </div>
-            <h2 id="problem-title" class="problem-title">Loading problem...</h2>
-            <!-- Problem Stats -->
-            <div id="problem-stats" class="problem-stats hidden">
-              <span class="stat" id="stat-acceptance" title="Acceptance Rate">
-                <svg
-                  width="12"
-                  height="12"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                >
-                  <polyline points="20,6 9,17 4,12" />
-                </svg>
-                <span>--</span>
-              </span>
-              <span
-                class="stat"
-                id="stat-submissions"
-                title="Total Submissions"
-              >
-                <svg
-                  width="12"
-                  height="12"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                >
-                  <path d="M16 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
-                  <circle cx="8.5" cy="7" r="4" />
-                  <path d="M20 8v6M23 11h-6" />
-                </svg>
-                <span>--</span>
-              </span>
-              <span class="stat" id="stat-attempts" title="Your Attempts">
-                <svg
-                  width="12"
-                  height="12"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                >
-                  <path
-                    d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4"
-                  />
-                </svg>
-                <span>--</span>
-              </span>
-            </div>
+            <div id="problem-topics" class="topic-chips hidden"></div>
           </article>
 
           <!-- Quick Actions Card (shown for existing entries) -->

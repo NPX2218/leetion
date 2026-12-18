@@ -62,6 +62,7 @@ export function fakeChrome({ sync = {}, local = {}, tabUrl = "https://leetcode.c
     sent: [], // messages the popup sent to background
     onSendMessage: async () => ({}),
     executeScriptResult: null, // what scripting.executeScript resolves with
+    executeScriptCalls: [], // every executeScript call, in order
     created: { tabs: [], notifications: [], alarms: [] },
     storage: { sync: area(sync), local: area(local) },
     runtime: {
@@ -83,6 +84,7 @@ export function fakeChrome({ sync = {}, local = {}, tabUrl = "https://leetcode.c
     scripting: {
       executeScript: async (opts) => {
         fake.lastExecuteScript = opts;
+        fake.executeScriptCalls.push(opts);
         return typeof fake.executeScriptResult === "function" ? fake.executeScriptResult(opts) : fake.executeScriptResult;
       },
     },
@@ -331,6 +333,9 @@ export class FakeElement {
     this.children.push(c);
     return c;
   }
+  replaceChildren(...c) {
+    this.children = [...c];
+  }
   remove() {}
   querySelector() {
     return new FakeElement();
@@ -411,6 +416,33 @@ export function pageEl({ text = "", innerText = text, attrs = {}, children = {},
  *
  * selectors: { "<css selector>": element | element[] } for querySelector(All).
  */
+/**
+ * Runs any popup.js function the way chrome.scripting injects it: serialized
+ * with toString() and called in a fake LeetCode page context with `args`.
+ */
+export async function runInPage(fnName, args = [], { url = "https://leetcode.com/problems/two-sum/", cookie = "", fetch } = {}) {
+  const popup = loadPopup();
+  const fnSource = popup[fnName].toString();
+  const u = new URL(url);
+  const fetches = [];
+  const page = {
+    location: { href: url, pathname: u.pathname, origin: u.origin, hostname: u.hostname },
+    document: { cookie, title: "", querySelector: () => null, querySelectorAll: () => [] },
+    fetch: async (u2, o) => {
+      fetches.push({ url: u2, options: o, body: o?.body ? JSON.parse(o.body) : null });
+      return fetch(u2, o);
+    },
+    AbortSignal,
+    JSON,
+    console: silentConsole,
+  };
+  page.window = page;
+  vm.createContext(page);
+  page.__args = args;
+  const result = await vm.runInContext(`(${fnSource})(...__args)`, page);
+  return { result: result === undefined ? undefined : JSON.parse(JSON.stringify(result)), fetches };
+}
+
 export async function runScraper({
   url = "https://leetcode.com/problems/two-sum/description/",
   title = "Two Sum - LeetCode",

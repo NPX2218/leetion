@@ -67,9 +67,9 @@ describe("popup boot", () => {
 
   test("P2: LeetCode tab injects extractProblemDataFromPage into the MAIN world of the active tab", async () => {
     const p = await boot();
-    const call = p.chromeFake.lastExecuteScript;
+    const call = p.chromeFake.executeScriptCalls.find((c) => c.func === p.extractProblemDataFromPage);
+    assert.ok(call, "scraper was injected");
     assert.equal(call.world, "MAIN");
-    assert.equal(call.func, p.extractProblemDataFromPage);
     assert.deepEqual({ ...call.target }, { tabId: 1 });
     assert.equal(hidden(p, "view-main"), false);
   });
@@ -80,12 +80,12 @@ describe("popup boot", () => {
     assert.ok(p.chromeFake.lastExecuteScript);
   });
 
-  test("P4: scraped problem is shown: '#N', title, difficulty badge, language, escaped code", async () => {
+  test("P4: scraped problem is shown: 'N.', title, difficulty, language, escaped code", async () => {
     const p = await boot({ data: problem({ number: 42, title: "Trapping Rain Water", difficulty: "Hard", language: "C++", code: "if (a < b && c > d) {}" }) });
-    assert.equal(p.el("problem-number").textContent, "#42");
+    assert.equal(p.el("problem-number").textContent, "42.");
     assert.equal(p.el("problem-title").textContent, "Trapping Rain Water");
     assert.equal(p.el("problem-difficulty").textContent, "Hard");
-    assert.equal(p.el("problem-difficulty").className, "difficulty-badge hard");
+    assert.equal(p.el("problem-difficulty").className, "difficulty-text hard");
     assert.equal(p.el("code-language").textContent, "C++");
     assert.equal(p.el("code-preview").innerHTML, "if (a &lt; b &amp;&amp; c &gt; d) {}");
     assert.equal(hidden(p, "code-filled"), false);
