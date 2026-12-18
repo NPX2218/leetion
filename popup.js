@@ -5,7 +5,7 @@
  * Handles UI interactions, data scraping, and communication with background script.
  *
  * @author Leetion
- * @version 1.1.6
+ * @version 1.2.0
  */
 
 // CONFIGURATION & CONSTANTS
