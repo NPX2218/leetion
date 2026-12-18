@@ -93,21 +93,22 @@
         height: 100%;
         display: block;
       }
+      /* Floating dock, same look as the popup: pills, soft orange accents */
       #leetion-toolbar {
         position: fixed;
         bottom: 20px;
         left: 50%;
         transform: translateX(-50%);
         z-index: 2147483647;
-        background: rgba(28, 28, 30, 0.98);
+        background: rgba(28, 28, 30, 0.92);
         backdrop-filter: blur(20px);
         -webkit-backdrop-filter: blur(20px);
-        border-radius: 14px;
-        padding: 8px 12px;
+        border-radius: 999px;
+        padding: 6px 8px;
         display: flex;
         align-items: center;
-        gap: 8px;
-        box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+        gap: 6px;
+        box-shadow: 0 12px 40px rgba(0,0,0,0.45);
         border: 1px solid rgba(255,255,255,0.1);
         font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
       }
@@ -116,31 +117,38 @@
       }
       .lt-mode {
         font-size: 12px;
-        font-weight: 500;
+        font-weight: 600;
         color: rgba(255,255,255,0.5);
-        padding: 6px 10px;
-        background: rgba(255,255,255,0.08);
-        border-radius: 6px;
-        min-width: 70px;
+        padding: 5px 12px;
+        background: rgba(255,255,255,0.06);
+        border-radius: 999px;
+        min-width: 58px;
         text-align: center;
       }
       .lt-mode.active {
         color: #ff9500;
         background: rgba(255,149,0,0.15);
       }
+      .lt-seg {
+        display: flex;
+        gap: 2px;
+        padding: 3px;
+        background: rgba(255,255,255,0.06);
+        border-radius: 999px;
+      }
       .lt-divider {
         width: 1px;
-        height: 28px;
-        background: rgba(255,255,255,0.15);
+        height: 20px;
+        background: rgba(255,255,255,0.1);
         flex-shrink: 0;
       }
       .lt-btn {
-        width: 40px;
-        height: 40px;
-        border-radius: 8px;
+        width: 34px;
+        height: 34px;
+        border-radius: 999px;
         border: none;
-        background: rgba(255,255,255,0.08);
-        color: rgba(255,255,255,0.8);
+        background: transparent;
+        color: rgba(255,255,255,0.7);
         cursor: pointer;
         display: flex;
         align-items: center;
@@ -149,25 +157,33 @@
         flex-shrink: 0;
         padding: 0;
       }
+      .lt-seg .lt-btn {
+        width: 30px;
+        height: 30px;
+      }
       .lt-btn:hover {
-        background: rgba(255,255,255,0.15);
+        background: rgba(255,255,255,0.08);
         color: #fff;
       }
       .lt-btn.active {
-        background: #ff9500;
-        color: #000;
+        background: rgba(255,149,0,0.18);
+        color: #ff9500;
+      }
+      .lt-btn.lt-close:hover {
+        background: rgba(255,69,58,0.15);
+        color: #ff453a;
       }
       .lt-btn svg {
-        width: 20px;
-        height: 20px;
+        width: 18px;
+        height: 18px;
         pointer-events: none;
       }
       .lt-btn-text {
-        height: 36px;
+        height: 32px;
         padding: 0 14px;
-        border-radius: 8px;
-        border: none;
-        background: rgba(255,255,255,0.08);
+        border-radius: 999px;
+        border: 1px solid rgba(255,255,255,0.12);
+        background: transparent;
         color: rgba(255,255,255,0.8);
         cursor: pointer;
         display: flex;
@@ -181,72 +197,77 @@
         flex-shrink: 0;
       }
       .lt-btn-text:hover {
-        background: rgba(255,255,255,0.15);
+        background: rgba(255,255,255,0.08);
         color: #fff;
       }
       .lt-btn-text svg {
-        width: 16px;
-        height: 16px;
+        width: 15px;
+        height: 15px;
         pointer-events: none;
       }
       .lt-btn-text.primary {
         background: #ff9500;
+        border-color: #ff9500;
         color: #000;
+        font-weight: 600;
       }
       .lt-btn-text.primary:hover {
         background: #ffaa33;
       }
-      .lt-btn-text.danger {
-        background: #ff453a;
-        color: #fff;
+      .lt-btn-text.saved {
+        background: rgba(48,209,88,0.15);
+        border-color: transparent;
+        color: #30d158;
       }
-      .lt-btn-text.danger:hover {
-        background: #ff6961;
+      .lt-colors {
+        display: flex;
+        gap: 8px;
+        padding: 0 4px;
       }
       .lt-color {
-        width: 26px;
-        height: 26px;
+        width: 18px;
+        height: 18px;
         border-radius: 50%;
-        border: 2px solid transparent;
+        border: none;
         cursor: pointer;
-        transition: all 0.15s ease;
+        transition: transform 0.15s ease, box-shadow 0.15s ease;
         flex-shrink: 0;
         padding: 0;
       }
       .lt-color:hover {
-        transform: scale(1.1);
+        transform: scale(1.15);
       }
       .lt-color.active {
-        border-color: #fff;
-        box-shadow: 0 0 0 2px rgba(255,149,0,0.5);
+        box-shadow: 0 0 0 2px rgb(28,28,30), 0 0 0 4px rgba(255,255,255,0.85);
       }
       .lt-slider {
-        width: 80px;
-        height: 6px;
+        width: 72px;
+        height: 4px;
         -webkit-appearance: none;
         appearance: none;
-        background: rgba(255,255,255,0.2);
-        border-radius: 3px;
+        background: rgba(255,255,255,0.15);
+        border-radius: 999px;
         outline: none;
         cursor: pointer;
+        margin: 0 4px;
       }
       .lt-slider::-webkit-slider-thumb {
         -webkit-appearance: none;
         appearance: none;
-        width: 18px;
-        height: 18px;
+        width: 14px;
+        height: 14px;
         border-radius: 50%;
         background: #ff9500;
         cursor: pointer;
-        border: 2px solid #fff;
+        border: none;
       }
       .lt-slider::-moz-range-thumb {
-        width: 18px;
-        height: 18px;
+        width: 14px;
+        height: 14px;
         border-radius: 50%;
         background: #ff9500;
         cursor: pointer;
-        border: 2px solid #fff;
+        border: none;
       }
       #leetion-help {
         position: fixed;
@@ -254,13 +275,16 @@
         left: 50%;
         transform: translateX(-50%);
         z-index: 2147483647;
-        background: rgba(28, 28, 30, 0.95);
-        color: #fff;
-        padding: 12px 20px;
-        border-radius: 10px;
+        background: rgba(28, 28, 30, 0.92);
+        backdrop-filter: blur(20px);
+        -webkit-backdrop-filter: blur(20px);
+        border: 1px solid rgba(255,255,255,0.1);
+        color: rgba(255,255,255,0.8);
+        padding: 8px 16px;
+        border-radius: 999px;
         font-size: 13px;
-        font-family: -apple-system, sans-serif;
-        box-shadow: 0 4px 16px rgba(0,0,0,0.4);
+        font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+        box-shadow: 0 8px 24px rgba(0,0,0,0.35);
         opacity: 0;
         transition: opacity 0.3s ease;
         pointer-events: none;
@@ -269,11 +293,13 @@
         opacity: 1;
       }
       #leetion-help kbd {
-        background: rgba(255,255,255,0.15);
-        padding: 2px 8px;
-        border-radius: 4px;
-        margin: 0 3px;
+        background: rgba(255,255,255,0.1);
+        color: #fff;
+        padding: 1px 7px;
+        border-radius: 6px;
+        margin: 0 2px;
         font-family: inherit;
+        font-size: 12px;
       }
     `;
     document.head.appendChild(style);
@@ -301,7 +327,7 @@
     // Build toolbar HTML
     toolbar.innerHTML = `
       <span class="lt-mode" id="lt-mode">View</span>
-      <div class="lt-divider"></div>
+      <div class="lt-seg">
       <button type="button" class="lt-btn" id="lt-draw" title="Draw (D)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 19l7-7 3 3-7 7-3-3z"/>
@@ -313,14 +339,17 @@
           <path d="M20 20H7L3 16c-.8-.8-.8-2 0-2.8L13.5 2.7c.8-.8 2-.8 2.8 0l5 5c.8.8.8 2 0 2.8L12 20"/>
         </svg>
       </button>
+      </div>
       <div class="lt-divider"></div>
+      <div class="lt-colors">
       <button type="button" class="lt-color active" data-color="#ff9500" style="background:#ff9500" title="Orange"></button>
       <button type="button" class="lt-color" data-color="#ff453a" style="background:#ff453a" title="Red"></button>
       <button type="button" class="lt-color" data-color="#30d158" style="background:#30d158" title="Green"></button>
       <button type="button" class="lt-color" data-color="#0a84ff" style="background:#0a84ff" title="Blue"></button>
       <button type="button" class="lt-color" data-color="#ffffff" style="background:#ffffff" title="White"></button>
+      </div>
       <div class="lt-divider"></div>
-      <input type="range" class="lt-slider" id="lt-size" min="1" max="20" value="3" title="Brush Size">
+      <input type="range" class="lt-slider" id="lt-size" min="1" max="20" value="3" title="Brush size">
       <div class="lt-divider"></div>
       <button type="button" class="lt-btn" id="lt-undo" title="Undo (Ctrl+Z)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -328,7 +357,7 @@
           <path d="M21 17a9 9 0 00-9-9 9 9 0 00-6 2.3L3 13"/>
         </svg>
       </button>
-      <button type="button" class="lt-btn" id="lt-clear" title="Clear All">
+      <button type="button" class="lt-btn" id="lt-clear" title="Clear all">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <polyline points="3,6 5,6 21,6"/>
           <path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/>
@@ -349,7 +378,7 @@
         </svg>
         Done
       </button>
-      <button type="button" class="lt-btn" id="lt-close" title="Close" style="background:#ff453a;color:#fff;">
+      <button type="button" class="lt-btn lt-close" id="lt-close" title="Close (Esc)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <line x1="18" y1="6" x2="6" y2="18"/>
           <line x1="6" y1="6" x2="18" y2="18"/>
@@ -652,13 +681,11 @@
     const btn = document.getElementById("lt-download");
     const originalText = btn.innerHTML;
     btn.innerHTML =
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20,6 9,17 4,12"/></svg> Saved!';
-    btn.style.background = "#30d158";
-    btn.style.color = "#fff";
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20,6 9,17 4,12"/></svg> Saved';
+    btn.classList.add("saved");
     setTimeout(function () {
       btn.innerHTML = originalText;
-      btn.style.background = "";
-      btn.style.color = "";
+      btn.classList.remove("saved");
     }, 2000);
   }
 
