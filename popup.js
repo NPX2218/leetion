@@ -5,7 +5,7 @@
  * Handles UI interactions, data scraping, and communication with background script.
  *
  * @author Leetion
- * @version 1.1.5
+ * @version 1.1.6
  */
 
 // CONFIGURATION & CONSTANTS
@@ -94,6 +94,45 @@ let previousView = "not-leetcode";
 /** @type {number} User's attempt count for this problem */
 let userAttemptCount = 0;
 
+/** @type {boolean} Attempts already counted in this popup session (issue #3) */
+let attemptCountedThisSession = false;
+
+/**
+ * Default review interval (days) per expertise level, used until the user
+ * saves their own (issue #4).
+ */
+const DEFAULT_REVIEW_INTERVALS = { Low: 1, Medium: 7, High: 21 };
+
+/**
+ * Days until the next review for an expertise level. 0 = don't schedule.
+ * @param {{reviewIntervals?: Object}} settings
+ * @param {string} expertise - "Low" | "Medium" | "High"
+ */
+function reviewIntervalFor(settings, expertise) {
+  const saved = settings.reviewIntervals?.[expertise];
+  if (Number.isFinite(saved)) return saved;
+  return DEFAULT_REVIEW_INTERVALS[expertise] ?? DEFAULT_REVIEW_INTERVALS.Medium;
+}
+
+/**
+ * ONE-TIME MIGRATION (1.1.6): before per-level intervals there was a single
+ * `spacedRepetitionDays` setting. 30 was the settings box's starting value and
+ * got stored whenever anyone pressed Save, so 30 means "never chose" and gets
+ * the new defaults; any other number seeds all three levels. The old key is
+ * then removed. Safe to delete this function once 1.1.6+ has been out a while.
+ */
+async function migrateLegacyInterval() {
+  const { spacedRepetitionDays: days, reviewIntervals } =
+    await chrome.storage.sync.get(["spacedRepetitionDays", "reviewIntervals"]);
+  if (days === undefined) return;
+  if (!reviewIntervals && Number.isFinite(days) && days !== 30) {
+    await chrome.storage.sync.set({
+      reviewIntervals: { Low: days, Medium: days, High: days },
+    });
+  }
+  await chrome.storage.sync.remove("spacedRepetitionDays");
+}
+
 // DOM ELEMENT REFERENCES
 
 const DOM = {
@@ -105,7 +144,11 @@ const DOM = {
   settings: {
     apiKeyInput: document.getElementById("input-api-key"),
     databaseIdInput: document.getElementById("input-database-id"),
-    spacedRepInput: document.getElementById("input-spaced-rep"),
+    intervalInputs: {
+      Low: document.getElementById("input-interval-low"),
+      Medium: document.getElementById("input-interval-medium"),
+      High: document.getElementById("input-interval-high"),
+    },
     toggleApiKeyBtn: document.getElementById("btn-toggle-api-key"),
     toggleDbIdBtn: document.getElementById("btn-toggle-db-id"),
     saveBtn: document.getElementById("btn-save-settings"),
@@ -226,16 +269,19 @@ document.addEventListener("DOMContentLoaded", async () => {
  */
 async function loadSettings() {
   try {
+    await migrateLegacyInterval();
     const result = await chrome.storage.sync.get([
       "notionApiKey",
       "notionDatabaseId",
-      "spacedRepetitionDays",
+      "reviewIntervals",
     ]);
     if (result.notionApiKey)
       DOM.settings.apiKeyInput.value = result.notionApiKey;
     if (result.notionDatabaseId)
       DOM.settings.databaseIdInput.value = result.notionDatabaseId;
-    DOM.settings.spacedRepInput.value = result.spacedRepetitionDays ?? 30;
+    for (const [level, input] of Object.entries(DOM.settings.intervalInputs)) {
+      if (input) input.value = reviewIntervalFor(result, level);
+    }
   } catch (error) {
     console.error("Error loading settings:", error);
   }
@@ -388,6 +434,12 @@ async function scrapeProblemData(tabId) {
   } catch (error) {
     console.error("Error scraping:", error);
   }
+
+  // Never leave "Loading problem..." on screen when the scrape failed.
+  if (!problemData.title) {
+    DOM.problem.title.textContent =
+      "Couldn't read this problem. Press refresh or reload the page.";
+  }
 }
 
 /**
@@ -402,7 +454,7 @@ async function refreshData() {
  * Injected function to extract problem data from page.
  * @returns {Object} Problem data
  */
-function extractProblemDataFromPage() {
+async function extractProblemDataFromPage() {
   const data = {
     number: null,
     title: null,
@@ -416,14 +468,48 @@ function extractProblemDataFromPage() {
     constraints: [],
   };
 
-  // Extract title/number
+  // Number, title, difficulty and tags come from LeetCode's own GraphQL API,
+  // keyed by the slug in the URL. Reading them from page CSS classes broke when
+  // LeetCode changed its title markup (user reports, Sep-Dec 2026).
+  // The DOM selectors below stay as a fallback.
+  const slug = location.pathname.match(/\/problems\/([^/]+)/)?.[1];
+  if (slug) {
+    try {
+      const csrf = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/)?.[1];
+      const res = await fetch("/graphql", {
+        method: "POST",
+        credentials: "include",
+        signal: AbortSignal.timeout(5000), // slow API falls back to the DOM instead of hanging the popup
+        headers: {
+          "Content-Type": "application/json",
+          ...(csrf ? { "x-csrftoken": csrf } : {}),
+        },
+        body: JSON.stringify({
+          query:
+            "query leetionQuestion($titleSlug: String!) { question(titleSlug: $titleSlug) { questionFrontendId title difficulty topicTags { name } } }",
+          variables: { titleSlug: slug },
+        }),
+      });
+      const q = (await res.json())?.data?.question;
+      if (q) {
+        data.number = parseInt(q.questionFrontendId, 10) || null;
+        data.title = q.title || null;
+        data.difficulty = q.difficulty || null;
+        data.scrapedTags = (q.topicTags || []).map((t) => t.name);
+      }
+    } catch (e) {
+      console.log("Leetion: GraphQL lookup failed, using page scraping:", e);
+    }
+  }
+
+  // Fallback: title/number from the page
   const titleSelectors = [
     '[data-cy="question-title"]',
     'a[href*="/problems/"][class*="text-title-large"]',
     'div[class*="text-title-large"]',
   ];
 
-  for (const sel of titleSelectors) {
+  for (const sel of data.number ? [] : titleSelectors) {
     const el = document.querySelector(sel);
     if (el) {
       const match = el.textContent.trim().match(/^(\d+)\.\s*(.+)$/);
@@ -437,7 +523,7 @@ function extractProblemDataFromPage() {
 
   // Fallback to document title
   if (!data.number) {
-    const match = document.title.match(/^(\d+)\.\s*([^-|]+)/);
+    const match = document.title.match(/^(\d+)\.\s*(.+?)(?:\s+[-|]\s+LeetCode.*)?$/);
     if (match) {
       data.number = parseInt(match[1]);
       data.title = match[2].trim();
@@ -455,7 +541,7 @@ function extractProblemDataFromPage() {
     'div[class*="text-pink"]',
   ];
 
-  for (const sel of diffSelectors) {
+  for (const sel of data.difficulty ? [] : diffSelectors) {
     const el = document.querySelector(sel);
     if (el) {
       const text = el.textContent.toLowerCase().trim();
@@ -908,7 +994,7 @@ async function saveToNotion() {
   const settings = await chrome.storage.sync.get([
     "notionApiKey",
     "notionDatabaseId",
-    "spacedRepetitionDays",
+    "reviewIntervals",
   ]);
 
   if (!settings.notionApiKey || !settings.notionDatabaseId) {
@@ -926,8 +1012,7 @@ async function saveToNotion() {
 
   try {
     const cleanedCode = cleanCodeString(problemData.code);
-    const spacedRepDays = settings.spacedRepetitionDays ?? 30;
-    console.log("Leetion: Sending spacedRepetitionDays:", spacedRepDays);
+    const spacedRepDays = reviewIntervalFor(settings, selectedExpertise);
 
     const snapshotsToSave = getSnapshotsForSave();
 
@@ -959,7 +1044,9 @@ async function saveToNotion() {
           done: DOM.form.done.checked,
           timeComplexity: DOM.complexity.time?.value || "",
           spaceComplexity: DOM.complexity.space?.value || "",
-          attempts: userAttemptCount || 1,
+          // Background reads the current count from Notion and adds 1, once
+          // per popup session, so repeated saves while editing count once.
+          countAttempt: !attemptCountedThisSession,
           snapshots: snapshotsToSave,
           saveQuestion: DOM.problem.saveQuestionToggle?.checked || false,
           questionContent: {
@@ -984,6 +1071,12 @@ async function saveToNotion() {
         message = "Saved to Notion!";
       }
       showStatus(DOM.save.status, message, "success");
+
+      attemptCountedThisSession = true;
+      if (Number.isFinite(response.attempts)) {
+        userAttemptCount = response.attempts;
+        updateAttemptDisplay();
+      }
 
       await clearPersistedFormState(problemData.number);
 
@@ -1184,9 +1277,13 @@ function toggleInputVisibility(input, btn) {
 async function saveSettings() {
   const apiKey = DOM.settings.apiKeyInput.value.trim();
   const dbId = DOM.settings.databaseIdInput.value.trim();
-  const spacedRep = parseInt(DOM.settings.spacedRepInput.value) || 0;
+  const reviewIntervals = {};
+  for (const [level, input] of Object.entries(DOM.settings.intervalInputs)) {
+    const days = parseInt(input?.value, 10);
+    reviewIntervals[level] = Number.isFinite(days) && days >= 0 ? days : DEFAULT_REVIEW_INTERVALS[level];
+  }
 
-  const toSave = { spacedRepetitionDays: spacedRep };
+  const toSave = { reviewIntervals };
   if (apiKey) toSave.notionApiKey = apiKey;
   if (dbId) toSave.notionDatabaseId = dbId;
 
@@ -1310,20 +1407,18 @@ async function revisitProblem() {
 
   const settings = await chrome.storage.sync.get([
     "notionApiKey",
-    "spacedRepetitionDays",
+    "reviewIntervals",
   ]);
   if (!settings.notionApiKey) {
     showStatus(DOM.save.status, "Configure API key first", "error");
     return;
   }
 
-  const days = settings.spacedRepetitionDays ?? 30;
+  const days = reviewIntervalFor(settings, selectedExpertise);
 
   try {
     DOM.quickActions.revisit.disabled = true;
     DOM.quickActions.revisit.textContent = "Resetting...";
-
-    userAttemptCount++;
 
     const response = await chrome.runtime.sendMessage({
       action: "updateSpacedRepetition",
@@ -1331,13 +1426,15 @@ async function revisitProblem() {
         apiKey: settings.notionApiKey,
         pageId: existingPageId,
         days: days,
-        attempts: userAttemptCount,
+        countAttempt: !attemptCountedThisSession,
       },
     });
 
     if (response?.success) {
       DOM.quickActions.revisit.classList.add("quick-btn-success");
       DOM.quickActions.markReview.classList.remove("quick-btn-success");
+      attemptCountedThisSession = true;
+      if (Number.isFinite(response.attempts)) userAttemptCount = response.attempts;
       updateAttemptDisplay();
       showStatus(
         DOM.save.status,
@@ -1345,7 +1442,6 @@ async function revisitProblem() {
         "success",
       );
     } else {
-      userAttemptCount--;
       showStatus(
         DOM.save.status,
         response?.error || "Failed to update",
@@ -1353,7 +1449,6 @@ async function revisitProblem() {
       );
     }
   } catch (error) {
-    userAttemptCount--;
     showStatus(DOM.save.status, "Failed to update", "error");
   } finally {
     DOM.quickActions.revisit.disabled = false;

@@ -60,25 +60,26 @@ Save your LeetCode solutions directly to Notion with one click.
 
 ### 2. Create Your Notion Database
 
-Create a new database in Notion with these properties:
+Create a new database in Notion. Leetion adds any of these columns that are missing the first time you save, so you only need the title column. If you make them yourself, use these exact names and types:
 
-| Property            | Type                      | Required |
-| ------------------- | ------------------------- | -------- |
-| Name                | Title                     | Yes      |
-| Number              | Number                    | Yes      |
-| Difficulty          | Select (Easy/Medium/Hard) | Yes      |
-| Tags                | Multi-select              | Yes      |
-| Status              | Checkbox                  | Yes      |
-| Expertise           | Select (Low/Medium/High)  | Yes      |
-| Time Complexity     | Rich Text                 | Optional |
-| Space Complexity    | Rich Text                 | Optional |
-| Attempts            | Number                    | Optional |
-| Notes               | Rich Text                 | Optional |
-| Remark              | Rich Text                 | Optional |
-| Alternative Methods | Rich Text                 | Optional |
-| Date                | Date                      | Optional |
-| Review              | Date                      | Optional |
-| URL                 | URL                       | Optional |
+| Property                | Type                                  | Filled by           |
+| ----------------------- | ------------------------------------- | ------------------- |
+| Question                | Title                                 | Problem title       |
+| S No.                   | Number                                | Problem number      |
+| Level                   | Select (Easy/Medium/Hard)             | Difficulty          |
+| Tag                     | Multi-select                          | Topic tags          |
+| My Expertise            | Select (Low/Medium/High)              | Your expertise      |
+| Done                    | Checkbox                              | Done toggle         |
+| Date (of first attempt) | Date                                  | First save          |
+| Spaced Repetition       | Date                                  | Next review date    |
+| Question Link           | URL                                   | LeetCode link       |
+| Remark                  | Text                                  | Remark field        |
+| Alternative Method Tags | Multi-select                          | Alternative methods |
+| Time Complexity         | Select                                | Time complexity     |
+| Space Complexity        | Select                                | Space complexity    |
+| Attempts                | Number                                | Attempt count       |
+
+Your notes and saved solutions go in the page body, not in columns.
 
 ### 3. Connect the Database
 

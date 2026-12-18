@@ -480,6 +480,20 @@ body {
   resize: vertical;
 }
 
+.interval-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.interval-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
 .form-hint {
   font-size: 11px;
   color: var(--text-tertiary);

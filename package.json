@@ -1,10 +1,10 @@
 {
   "name": "leetion",
-  "version": "1.1.5",
+  "version": "1.1.6",
   "description": "**LeetCode to Notion** — Save your LeetCode problems and solutions directly to your Notion database with one click.",
   "main": "background.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --test \"tests/**/*.test.mjs\""
   },
   "keywords": [],
   "author": "",

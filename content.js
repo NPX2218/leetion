@@ -1,9 +1,8 @@
 /**
  * Leetion Content Script
  *
- * Injected into LeetCode pages to provide:
- * - Problem data extraction
- * - Floating drawing canvas overlay
+ * Injected into LeetCode pages to provide the floating drawing canvas overlay.
+ * (Problem data is read by popup.js via chrome.scripting.executeScript.)
  *
  * @author Leetion
  * @version 1.1.1
@@ -40,8 +39,6 @@
     ) {
       toggleCanvas();
       sendResponse({ success: true });
-    } else if (request.action === "getProblemData") {
-      sendResponse(extractProblemData());
     } else {
       sendResponse({ success: false });
     }
@@ -698,179 +695,6 @@
       return historyIndex > 0;
     }
     return false;
-  }
-
-  // PROBLEM DATA EXTRACTION
-
-  function extractProblemData() {
-    const data = {
-      number: null,
-      title: null,
-      difficulty: null,
-      code: null,
-      language: null,
-      url: window.location.href,
-      scrapedTags: [],
-      acceptanceRate: null,
-      totalSubmissions: null,
-    };
-
-    try {
-      // Extract title and number
-      const titleSelectors = [
-        '[data-cy="question-title"]',
-        'a[href*="/problems/"][class*="text-title-large"]',
-        'div[class*="text-title-large"]',
-        'span[class*="text-title-large"]',
-      ];
-
-      for (let i = 0; i < titleSelectors.length; i++) {
-        const el = document.querySelector(titleSelectors[i]);
-        if (el) {
-          const text = el.textContent.trim();
-          const match = text.match(/^(\d+)\.\s*(.+)$/);
-          if (match) {
-            data.number = parseInt(match[1]);
-            data.title = match[2];
-            break;
-          }
-        }
-      }
-
-      // Fallback to document title
-      if (!data.number) {
-        const match = document.title.match(/^(\d+)\.\s*([^-|]+)/);
-        if (match) {
-          data.number = parseInt(match[1]);
-          data.title = match[2].trim();
-        }
-      }
-
-      // Extract difficulty
-      const difficultySelectors = [
-        'div[class*="text-difficulty-easy"]',
-        'div[class*="text-difficulty-medium"]',
-        'div[class*="text-difficulty-hard"]',
-        'span[class*="text-difficulty"]',
-        'div[class*="text-olive"]',
-        'div[class*="text-yellow"]',
-        'div[class*="text-pink"]',
-      ];
-
-      for (let i = 0; i < difficultySelectors.length; i++) {
-        const el = document.querySelector(difficultySelectors[i]);
-        if (el) {
-          const text = el.textContent.toLowerCase().trim();
-          if (
-            text.indexOf("easy") >= 0 ||
-            difficultySelectors[i].indexOf("easy") >= 0 ||
-            difficultySelectors[i].indexOf("olive") >= 0
-          ) {
-            data.difficulty = "Easy";
-            break;
-          } else if (
-            text.indexOf("medium") >= 0 ||
-            difficultySelectors[i].indexOf("medium") >= 0 ||
-            difficultySelectors[i].indexOf("yellow") >= 0
-          ) {
-            data.difficulty = "Medium";
-            break;
-          } else if (
-            text.indexOf("hard") >= 0 ||
-            difficultySelectors[i].indexOf("hard") >= 0 ||
-            difficultySelectors[i].indexOf("pink") >= 0
-          ) {
-            data.difficulty = "Hard";
-            break;
-          }
-        }
-      }
-
-      // Extract code using innerText
-      const monacoEditor = document.querySelector(".monaco-editor");
-      if (monacoEditor) {
-        const linesContent = monacoEditor.querySelector(".view-lines");
-        if (linesContent) {
-          const lines = linesContent.querySelectorAll(".view-line");
-          if (lines.length > 0) {
-            const codeLines = [];
-            for (let i = 0; i < lines.length; i++) {
-              let text = lines[i].innerText || "";
-              // Clean Unicode
-              text = text.replace(
-                /[\u00A0\u1680\u180E\u2000-\u200B\u202F\u205F\u3000\uFEFF]/g,
-                " ",
-              );
-              text = text.replace(/·/g, " ");
-              text = text.replace(/[\u200B\u200C\u200D]/g, "");
-              codeLines.push(text);
-            }
-            data.code = codeLines.join("\n");
-          }
-        }
-      }
-
-      // Extract language
-      const languages = [
-        "Python3",
-        "Python",
-        "JavaScript",
-        "TypeScript",
-        "Java",
-        "C++",
-        "C",
-        "C#",
-        "Go",
-        "Ruby",
-        "Swift",
-        "Kotlin",
-        "Rust",
-        "Scala",
-      ];
-      const buttons = document.querySelectorAll('button, div[role="button"]');
-      for (let i = 0; i < buttons.length; i++) {
-        const text = buttons[i].textContent.trim();
-        if (languages.indexOf(text) >= 0) {
-          data.language = text;
-          break;
-        }
-      }
-      if (!data.language) data.language = "Python3";
-
-      // Extract tags
-      const tagEls = document.querySelectorAll(
-        'a[href*="/tag/"], a[href*="/topics/"]',
-      );
-      for (let i = 0; i < tagEls.length; i++) {
-        const text = tagEls[i].textContent.trim();
-        if (
-          text &&
-          text.length > 1 &&
-          text.length < 30 &&
-          data.scrapedTags.indexOf(text) < 0
-        ) {
-          data.scrapedTags.push(text);
-        }
-      }
-
-      // Extract acceptance rate
-      const allText = document.body.innerText;
-      const acceptMatch = allText.match(
-        /(?:Acceptance|Accepted)[:\s]*(\d+\.?\d*%)/i,
-      );
-      if (acceptMatch) {
-        data.acceptanceRate = acceptMatch[1];
-      }
-
-      const subMatch = allText.match(/(?:Submissions?)[:\s]*([\d,]+)/i);
-      if (subMatch) {
-        data.totalSubmissions = parseInt(subMatch[1].replace(/,/g, ""));
-      }
-    } catch (err) {
-      console.error("Leetion: Error extracting data:", err);
-    }
-
-    return data;
   }
 
   console.log("Leetion: Content script loaded");

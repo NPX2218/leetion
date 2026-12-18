@@ -4,7 +4,7 @@
  * Handles Notion API communications for saving/updating problems.
  *
  * @author Leetion
- * @version 1.1.5
+ * @version 1.1.6
  */
 
 // CONFIGURATION
@@ -181,15 +181,21 @@ async function handleVerifyConnection(data) {
 
     let errorMessage = error.message || "Connection failed";
 
-    if (errorMessage.includes("unauthorized") || errorMessage.includes("401")) {
+    if (
+      error.status === 401 ||
+      errorMessage.includes("unauthorized") ||
+      errorMessage.includes("401")
+    ) {
       errorMessage = "Invalid API key. Please check and try again.";
     } else if (
+      error.status === 404 ||
       errorMessage.includes("not_found") ||
       errorMessage.includes("404")
     ) {
       errorMessage =
         "Database not found. Make sure you added Leetion to connections.";
     } else if (
+      error.status === 403 ||
       errorMessage.includes("restricted") ||
       errorMessage.includes("403")
     ) {
@@ -215,9 +221,17 @@ async function ensureDatabaseSchema(apiKey, databaseId) {
     const db = await notionRequest(`databases/${databaseId}`, apiKey, "GET");
     const existingProps = db.properties || {};
 
+    // Every Notion database has exactly one title column, but users name it
+    // ("Name", "Problem", ...). Write the title there instead of "Question";
+    // asking Notion to add a second title column fails the whole schema PATCH.
+    const titleProperty =
+      Object.entries(existingProps).find(([, p]) => p.type === "title")?.[0] ||
+      "Question";
+
     // Find missing properties
     const missingProps = {};
     for (const [name, config] of Object.entries(DATABASE_SCHEMA)) {
+      if (config.type === "title") continue;
       if (!existingProps[name]) {
         missingProps[name] = config;
         console.log(`Leetion: Will create missing column: ${name}`);
@@ -237,11 +251,11 @@ async function ensureDatabaseSchema(apiKey, databaseId) {
       console.log("Leetion: Database schema updated successfully");
     }
 
-    return { success: true, created: Object.keys(missingProps) };
+    return { success: true, created: Object.keys(missingProps), titleProperty };
   } catch (error) {
     console.error("Leetion: Error ensuring schema:", error);
     // Don't throw - let the save continue and fail on specific properties if needed
-    return { success: false, error: error.message };
+    return { success: false, error: error.message, titleProperty: "Question" };
   }
 }
 
@@ -277,7 +291,6 @@ async function checkExistingProblem(data) {
       altMethods: extractMultiSelect(props["Alternative Method Tags"]),
       done: props["Done"]?.checkbox || false,
       notes: existingContent.notes,
-      existingCode: existingContent.code,
       timeComplexity: props["Time Complexity"]?.select?.name || "",
       spaceComplexity: props["Space Complexity"]?.select?.name || "",
       attempts: props["Attempts"]?.number || 1,
@@ -300,15 +313,9 @@ async function getPageContent(apiKey, pageId) {
   };
 
   try {
-    const response = await notionRequest(
-      `blocks/${pageId}/children?page_size=100`,
-      apiKey,
-      "GET",
-    );
-
     let currentSection = "";
 
-    for (const block of response.results || []) {
+    for (const block of await fetchAllBlocks(apiKey, pageId)) {
       if (block.type === "heading_2") {
         const heading = block.heading_2?.rich_text?.[0]?.plain_text || "";
         currentSection = heading.toLowerCase();
@@ -364,6 +371,23 @@ async function getPageContent(apiKey, pageId) {
   }
 }
 
+/**
+ * All top-level blocks of a page. Notion returns at most 100 per request.
+ */
+async function fetchAllBlocks(apiKey, pageId) {
+  let blocks = [];
+  let cursor;
+  do {
+    const url = cursor
+      ? `blocks/${pageId}/children?page_size=100&start_cursor=${cursor}`
+      : `blocks/${pageId}/children?page_size=100`;
+    const response = await notionRequest(url, apiKey, "GET");
+    blocks = blocks.concat(response.results || []);
+    cursor = response.has_more ? response.next_cursor : undefined;
+  } while (cursor);
+  return blocks;
+}
+
 // NOTION API - MUTATIONS
 
 /**
@@ -376,13 +400,14 @@ async function saveToNotion(data) {
     data;
 
   // Ensure all required columns exist (auto-create if missing)
-  await ensureDatabaseSchema(apiKey, databaseId);
+  const { titleProperty } = await ensureDatabaseSchema(apiKey, databaseId);
 
   const cleanedCode = cleanCode(problem.code);
   const properties = buildProperties(
     problem,
     existingPageId,
     spacedRepetitionDays,
+    titleProperty,
   );
 
   // Determine if we have new content to save
@@ -398,6 +423,7 @@ async function saveToNotion(data) {
         databaseId,
         problem,
         spacedRepetitionDays,
+        titleProperty,
       );
       pageId = updateResult.pageId;
       return updateResult;
@@ -412,11 +438,26 @@ async function saveToNotion(data) {
       pageId,
       updated: !!existingPageId,
       contentUpdated: true, // For new pages, content is always new
+      attempts: 1,
     };
   } catch (error) {
     console.error("Leetion: Save error:", error);
-    throw error;
+    throw readableSaveError(error);
   }
+}
+
+/**
+ * Notion's 400 for a bad column ("Level is expected to be select.") doesn't say
+ * what to do. Point the user at the column list instead.
+ */
+function readableSaveError(error) {
+  if (error.code !== "validation_error") return error;
+  const friendly = new Error(
+    `Notion rejected a column: ${error.message} Check that your database columns match the names and types in the Leetion README.`,
+  );
+  friendly.status = error.status;
+  friendly.code = error.code;
+  return friendly;
 }
 
 async function updatePageContent(
@@ -425,6 +466,7 @@ async function updatePageContent(
   databaseId,
   problem,
   spacedRepetitionDays,
+  titleProperty,
 ) {
   try {
     const cleanedCode = cleanCode(problem.code);
@@ -432,7 +474,14 @@ async function updatePageContent(
       problem,
       existingPageId,
       spacedRepetitionDays,
+      titleProperty,
     );
+
+    let attempts;
+    if (problem.countAttempt) {
+      attempts = await nextAttemptCount(apiKey, existingPageId);
+      properties["Attempts"] = { number: attempts };
+    }
 
     // Always update properties (Tags, Status, etc.)
     await notionRequest(`pages/${existingPageId}`, apiKey, "PATCH", {
@@ -449,7 +498,7 @@ async function updatePageContent(
 
     if (hasNewContent) {
       // Build the FULL intended content structure
-      const intendedChildren = buildPageContent({
+      let intendedChildren = buildPageContent({
         ...problem,
         code: cleanedCode,
       });
@@ -459,11 +508,16 @@ async function updatePageContent(
       // 2. Identify if "Question" section exists
       // 3. If "Question" exists and we are saving question -> Skip deleting it, Skip creating it
 
+      const hasSolutionSnapshots = (problem.snapshots || []).some(
+        (s) => s.type !== "question",
+      );
+
       const { blocksToDelete, blocksToCreate } = await prepareSmartUpdate(
         apiKey,
         existingPageId,
         intendedChildren,
         problem.saveQuestion,
+        hasSolutionSnapshots,
       );
 
       if (blocksToDelete.length > 0) {
@@ -488,6 +542,7 @@ async function updatePageContent(
       pageId,
       updated: true,
       contentUpdated: hasNewContent,
+      attempts,
     };
   } catch (error) {
     console.error("Leetion: Save error:", error);
@@ -525,19 +580,10 @@ async function prepareSmartUpdate(
   pageId,
   intendedChildren,
   saveQuestion,
+  hasSolutionSnapshots,
 ) {
   try {
-    // Get all blocks
-    let allBlocks = [];
-    let cursor = undefined;
-    do {
-      const url = cursor
-        ? `blocks/${pageId}/children?page_size=100&start_cursor=${cursor}`
-        : `blocks/${pageId}/children?page_size=100`;
-      const response = await notionRequest(url, apiKey, "GET");
-      allBlocks = allBlocks.concat(response.results || []);
-      cursor = response.has_more ? response.next_cursor : undefined;
-    } while (cursor);
+    const allBlocks = await fetchAllBlocks(apiKey, pageId);
 
     // Find Headers
     // Notion API returns block objects. We check type and content.
@@ -553,6 +599,17 @@ async function prepareSmartUpdate(
         if (text === "Question") questionHeaderIndex = i;
         if (text === "Solution(s)") solutionsHeaderIndex = i;
       }
+    }
+
+    // No local solution snapshots (second device, cleared storage, or a
+    // question-only save): the page's saved solutions are the only copy.
+    // Carry them over instead of replacing them with whatever is in the editor.
+    if (!hasSolutionSnapshots && solutionsHeaderIndex !== -1) {
+      intendedChildren = keepExistingSolutions(
+        allBlocks,
+        solutionsHeaderIndex,
+        intendedChildren,
+      );
     }
 
     // Logic:
@@ -603,6 +660,77 @@ async function prepareSmartUpdate(
   }
 }
 
+/**
+ * Returns intendedChildren with its "Solution(s)" section replaced by copies of
+ * the page's existing one (inserted before "Notes" if the new content has none).
+ */
+function keepExistingSolutions(allBlocks, solutionsHeaderIndex, intendedChildren) {
+  const h2Text = (b) =>
+    b.type === "heading_2"
+      ? (b.heading_2?.rich_text?.[0]?.plain_text ??
+        b.heading_2?.rich_text?.[0]?.text?.content)
+      : null;
+  const sectionEnd = (blocks, start) => {
+    let i = start + 1;
+    while (i < blocks.length && !h2Text(blocks[i])) i++;
+    return i;
+  };
+
+  const existing = allBlocks
+    .slice(solutionsHeaderIndex, sectionEnd(allBlocks, solutionsHeaderIndex))
+    .map(toCreatableBlock)
+    .filter(Boolean);
+
+  const start = intendedChildren.findIndex((b) => h2Text(b) === "Solution(s)");
+  if (start !== -1) {
+    return [
+      ...intendedChildren.slice(0, start),
+      ...existing,
+      ...intendedChildren.slice(sectionEnd(intendedChildren, start)),
+    ];
+  }
+  const notes = intendedChildren.findIndex((b) => h2Text(b) === "Notes");
+  const at = notes === -1 ? intendedChildren.length : notes;
+  return [
+    ...intendedChildren.slice(0, at),
+    ...existing,
+    ...intendedChildren.slice(at),
+  ];
+}
+
+// Block types Leetion writes; anything else in the section is not copied.
+const COPYABLE_BLOCK_TYPES = [
+  "paragraph",
+  "heading_1",
+  "heading_2",
+  "heading_3",
+  "code",
+  "bulleted_list_item",
+  "numbered_list_item",
+  "quote",
+];
+
+/**
+ * Turns a block read from the Notion API into one that can be appended again.
+ */
+function toCreatableBlock(block) {
+  if (!COPYABLE_BLOCK_TYPES.includes(block.type)) return null;
+  const toText = (rt) => ({
+    type: "text",
+    text: {
+      content: rt.plain_text ?? rt.text?.content ?? "",
+      link: rt.href ? { url: rt.href } : null,
+    },
+    ...(rt.annotations ? { annotations: rt.annotations } : {}),
+  });
+  const body = { rich_text: (block[block.type]?.rich_text || []).map(toText) };
+  if (block.type === "code") {
+    body.language = block.code.language;
+    body.caption = (block.code.caption || []).map(toText);
+  }
+  return { object: "block", type: block.type, [block.type]: body };
+}
+
 async function deleteBlocksList(apiKey, blocks) {
   // Delete in parallel batches. Since we have retry logic, we can be more aggressive.
   // Notion rate limit is ~3 req/sec. With retry, we can burst more.
@@ -635,6 +763,18 @@ async function appendBlocksInBatches(apiKey, pageId, blocks) {
 
 // NOTION API - HELPERS
 
+/**
+ * YYYY-MM-DD in the user's own timezone, `daysFromToday` days out.
+ * toISOString() gives the UTC date, which is already "tomorrow" in the
+ * evening across the Americas, so review dates landed a day late.
+ */
+function localDateString(daysFromToday = 0) {
+  const d = new Date();
+  d.setDate(d.getDate() + daysFromToday);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 async function notionRequest(endpoint, apiKey, method, body = null) {
   const options = {
     method,
@@ -647,44 +787,56 @@ async function notionRequest(endpoint, apiKey, method, body = null) {
 
   if (body) options.body = JSON.stringify(body);
 
-  const MAX_RETRIES = 3;
-  let attempt = 0;
+  // 429s are always safe to retry (Notion did nothing) and come in bursts from
+  // parallel block deletes, so they get more tries than other failures.
+  const MAX_RATE_LIMIT_ATTEMPTS = 5;
+  const MAX_ERROR_ATTEMPTS = 3;
+  // A dropped connection or 5xx may still have run the request. Re-sending a
+  // page create or block append would duplicate content, so only repeat these.
+  const safeToRepeat =
+    method === "GET" || method === "DELETE" || endpoint.endsWith("/query");
 
-  while (attempt < MAX_RETRIES) {
+  for (let attempt = 1; ; attempt++) {
+    let response;
     try {
-      const response = await fetch(
-        `https://api.notion.com/v1/${endpoint}`,
-        options,
-      );
-
-      // Handle Rate Limiting (429)
-      if (response.status === 429) {
-        const retryAfter = response.headers.get("Retry-After") || "2"; // Default to 2s
-        const waitTime = parseInt(retryAfter, 10) * 1000;
-        console.warn(`Leetion: Rate limited. Retrying after ${waitTime}ms...`);
-        await sleep(waitTime);
-        attempt++;
-        continue;
-      }
-
-      const result = await response.json();
-
-      if (!response.ok) {
-        throw new Error(
-          result.message || `API error: ${response.status} - ${result.code}`,
-        );
-      }
-
-      return result;
+      response = await fetch(`https://api.notion.com/v1/${endpoint}`, options);
     } catch (error) {
-      if (attempt === MAX_RETRIES - 1) throw error; // Re-throw on last attempt
-      console.warn(
-        `Leetion: Request failed (attempt ${attempt + 1}). Retrying...`,
-        error,
-      );
-      await sleep(1000 * Math.pow(2, attempt)); // Exponential backoff for other errors
-      attempt++;
+      if (!safeToRepeat || attempt >= MAX_ERROR_ATTEMPTS) throw error;
+      console.warn(`Leetion: Request failed (attempt ${attempt}). Retrying...`);
+      await sleep(1000 * 2 ** (attempt - 1));
+      continue;
     }
+
+    if (response.status === 429 && attempt < MAX_RATE_LIMIT_ATTEMPTS) {
+      const waitTime =
+        (parseInt(response.headers.get("Retry-After"), 10) || 2) * 1000;
+      console.warn(`Leetion: Rate limited. Retrying after ${waitTime}ms...`);
+      await sleep(waitTime);
+      continue;
+    }
+
+    if (
+      response.status >= 500 &&
+      safeToRepeat &&
+      attempt < MAX_ERROR_ATTEMPTS
+    ) {
+      await sleep(1000 * 2 ** (attempt - 1));
+      continue;
+    }
+
+    const result = await response.json().catch(() => ({}));
+
+    // 4xx (bad token, missing column, ...) won't fix itself: fail right away.
+    if (!response.ok) {
+      const error = new Error(
+        result.message || `API error: ${response.status} - ${result.code}`,
+      );
+      error.status = response.status;
+      error.code = result.code;
+      throw error;
+    }
+
+    return result;
   }
 }
 
@@ -725,9 +877,14 @@ function splitRichText(text, maxLength = NOTION_RICH_TEXT_LIMIT) {
   return chunks;
 }
 
-function buildProperties(problem, existingPageId, spacedRepetitionDays) {
+function buildProperties(
+  problem,
+  existingPageId,
+  spacedRepetitionDays,
+  titleProperty = "Question",
+) {
   const properties = {
-    Question: {
+    [titleProperty]: {
       title: [{ text: { content: problem.title || "Untitled Problem" } }],
     },
   };
@@ -766,7 +923,7 @@ function buildProperties(problem, existingPageId, spacedRepetitionDays) {
 
   if (!existingPageId) {
     properties["Date (of first attempt)"] = {
-      date: { start: new Date().toISOString().split("T")[0] },
+      date: { start: localDateString() },
     };
   }
 
@@ -782,10 +939,8 @@ function buildProperties(problem, existingPageId, spacedRepetitionDays) {
     };
   }
 
-  // Add attempt count
-  if (problem.attempts) {
-    properties["Attempts"] = { number: problem.attempts };
-  }
+  // First save is attempt 1; updates add 1 to Notion's value (nextAttemptCount)
+  if (!existingPageId) properties["Attempts"] = { number: 1 };
 
   // Add spaced repetition date
   console.log(
@@ -794,9 +949,7 @@ function buildProperties(problem, existingPageId, spacedRepetitionDays) {
     typeof spacedRepetitionDays,
   );
   if (spacedRepetitionDays && spacedRepetitionDays > 0) {
-    const reviewDate = new Date();
-    reviewDate.setDate(reviewDate.getDate() + spacedRepetitionDays);
-    const dateStr = reviewDate.toISOString().split("T")[0];
+    const dateStr = localDateString(spacedRepetitionDays);
     console.log("Leetion: Setting Spaced Repetition to:", dateStr);
     properties["Spaced Repetition"] = { date: { start: dateStr } };
   } else {
@@ -807,32 +960,40 @@ function buildProperties(problem, existingPageId, spacedRepetitionDays) {
 }
 
 /**
+ * Attempts after this save: the page's current value in Notion + 1 (issue #3).
+ * Reading Notion instead of trusting the popup keeps edits made in Notion or on
+ * another device; an empty value counts as 0.
+ */
+async function nextAttemptCount(apiKey, pageId) {
+  const page = await notionRequest(`pages/${pageId}`, apiKey, "GET");
+  return (page.properties?.["Attempts"]?.number ?? 0) + 1;
+}
+
+/**
  * Updates only the spaced repetition date for a page.
  */
 async function updateSpacedRepetition(data) {
-  const { apiKey, pageId, days, attempts } = data;
+  const { apiKey, pageId, days, countAttempt } = data;
 
   try {
     const properties = {};
 
     // Set new spaced repetition date
-    const reviewDate = new Date();
-    reviewDate.setDate(reviewDate.getDate() + days);
-    const dateStr = reviewDate.toISOString().split("T")[0];
+    const dateStr = localDateString(days);
     properties["Spaced Repetition"] = { date: { start: dateStr } };
 
     console.log("Leetion: Updating Spaced Repetition to:", dateStr);
 
-    // Update attempts if provided
-    if (attempts !== undefined) {
+    let attempts;
+    if (countAttempt) {
+      attempts = await nextAttemptCount(apiKey, pageId);
       properties["Attempts"] = { number: attempts };
-      console.log("Leetion: Updating Attempts to:", attempts);
     }
 
     await notionRequest(`pages/${pageId}`, apiKey, "PATCH", { properties });
 
     console.log("Leetion: Spaced repetition updated successfully");
-    return { success: true, date: dateStr };
+    return { success: true, date: dateStr, attempts };
   } catch (error) {
     console.error("Leetion: Failed to update spaced repetition:", error);
     return { success: false, error: error.message };
@@ -908,6 +1069,7 @@ function buildPageContent(problem) {
   if (hasSnapshots) {
     blocks.push(createHeading("Solution(s)"));
 
+    let solutionNumber = 0; // question snapshots are skipped, so don't count them
     for (let i = 0; i < problem.snapshots.length; i++) {
       const snapshot = problem.snapshots[i];
       // Skip question snapshots if we are using the new toggle method
@@ -924,7 +1086,7 @@ function buildPageContent(problem) {
       // Label: "Python3 - Solution 1 (Dec 26, 2025)"
       blocks.push(
         createSubheading(
-          `${snapshot.language} - Solution ${i + 1} (${dateStr})`,
+          `${snapshot.language} - Solution ${++solutionNumber} (${dateStr})`,
         ),
       );
       for (const chunk of splitIntoChunks(snapshot.code, NOTION_TEXT_LIMIT)) {
@@ -1222,7 +1384,7 @@ function parseRichText(text) {
   }
 
   const richText = [];
-  const pattern = /(\*\*\*(.+?)\*\*\*|\*\*(.+?)\*\*|\*(.+?)\*|_(.+?)_)/g;
+  const pattern = /(\*\*\*(.+?)\*\*\*|\*\*(.+?)\*\*|\*(.+?)\*|(?<![A-Za-z0-9])_(.+?)_(?![A-Za-z0-9]))/g;
 
   let lastIndex = 0;
   let match;
@@ -1319,7 +1481,14 @@ function splitIntoChunks(text, maxLength) {
   const chunks = [];
   let current = "";
 
-  for (const line of text.split("\n")) {
+  for (let line of text.split("\n")) {
+    // A single line over the limit (minified code) must be cut, or Notion rejects the block.
+    while (line.length > maxLength) {
+      if (current) chunks.push(current.trimEnd());
+      current = "";
+      chunks.push(line.slice(0, maxLength));
+      line = line.slice(maxLength);
+    }
     if ((current + line + "\n").length > maxLength) {
       if (current) chunks.push(current.trimEnd());
       current = line + "\n";
@@ -1397,26 +1566,15 @@ async function checkDueReviews() {
       return;
     }
 
-    const today = new Date().toISOString().split("T")[0];
+    const today = localDateString();
     console.log("Querying for date:", today);
 
-    const response = await notionRequest(
-      `databases/${settings.notionDatabaseId}/query`,
+    const due = await queryAllPages(
       settings.notionApiKey,
-      "POST",
-      {
-        filter: {
-          property: "Spaced Repetition",
-          date: {
-            on_or_before: today,
-          },
-        },
-      },
+      settings.notionDatabaseId,
+      { property: "Spaced Repetition", date: { on_or_before: today } },
     );
-
-    console.log("Notion response:", response);
-
-    const dueCount = response.results?.length || 0;
+    const dueCount = due.length;
     console.log("Due count:", dueCount);
 
     if (dueCount > 0) {
@@ -1448,23 +1606,42 @@ async function checkDueReviews() {
   }
 }
 
-async function handleGetStats(data) {
-  const { apiKey, databaseId } = data;
+// Stats and due-review counts used to stop at Notion's 100-row page size
+// (Dec 2026 test suite, N39). 50 pages = 5,000 problems: more than anyone
+// saves, but bounds a runaway loop.
+const MAX_STATS_QUERY_PAGES = 50;
 
-  try {
+async function queryAllPages(apiKey, databaseId, filter) {
+  let results = [];
+  let cursor;
+  for (let i = 0; i < MAX_STATS_QUERY_PAGES; i++) {
     const response = await notionRequest(
       `databases/${databaseId}/query`,
       apiKey,
       "POST",
-      { page_size: 100 },
+      {
+        page_size: 100,
+        ...(filter ? { filter } : {}),
+        ...(cursor ? { start_cursor: cursor } : {}),
+      },
     );
+    results = results.concat(response.results || []);
+    if (!response.has_more) break;
+    cursor = response.next_cursor;
+  }
+  return results;
+}
 
-    const results = response.results || [];
+async function handleGetStats(data) {
+  const { apiKey, databaseId } = data;
+
+  try {
+    const results = await queryAllPages(apiKey, databaseId);
     let easy = 0,
       medium = 0,
       hard = 0,
       dueForReview = 0;
-    const today = new Date().toISOString().split("T")[0];
+    const today = localDateString();
 
     results.forEach((page) => {
       const props = page.properties;
