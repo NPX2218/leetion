@@ -4,7 +4,7 @@
  */
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { loadPopup, fakeChrome, fixedDate, runInPage, runScraper, gqlQuestion } from "./harness.mjs";
+import { loadPopup, fakeChrome, fixedDate, runInPage, runScraper, gqlQuestion, FakeElement } from "./harness.mjs";
 
 const NOW = "2026-12-18T15:00:00Z";
 const NOW_MS = Date.parse(NOW);
@@ -39,12 +39,14 @@ const FOUND = {
  * Boots the popup on a LeetCode tab. `found` is what the injected profile
  * lookup returns; `problem` what the problem scraper returns.
  */
-async function boot({ found = FOUND, problem = PROBLEM, sync = {}, existing = { exists: false }, tabUrl = "https://leetcode.com/problems/two-sum/" } = {}) {
-  const chrome = fakeChrome({ sync: { ...SETTINGS, ...sync }, tabUrl });
+async function boot({ found = FOUND, problem = PROBLEM, sync = {}, local = {}, existing = { exists: false }, tabUrl = "https://leetcode.com/problems/two-sum/" } = {}) {
+  const chrome = fakeChrome({ sync: { ...SETTINGS, ...sync }, local, tabUrl });
   chrome.executeScriptResult = (opts) =>
     opts.func.name === "fetchLeetCodeProfileFromPage" ? [{ result: found }] : [{ result: problem }];
   chrome.onSendMessage = async (msg) => (msg.action === "checkExisting" ? existing : {});
   const p = loadPopup({ chrome, Date: fixedDate(NOW) });
+  // These start hidden in popup.html; the fake DOM doesn't read the HTML.
+  for (const id of ["tags-container", "profile-chip", "profile-card", "stats-modal"]) p.el(id).classList.add("hidden");
   await p.boot();
   return p;
 }
@@ -90,23 +92,85 @@ describe("problem header", () => {
     assert.equal(p.el("problem-meta-extra").textContent, "");
   });
 
-  test("H6: topic chips, at most 4 plus '+N' that lists the rest on hover", async () => {
-    let p = await boot();
-    assert.deepEqual(cells0(p), ["Array", "Hash Table"]);
-    assert.equal(hidden(p, "problem-topics"), false);
+});
 
-    p = await boot({ problem: { ...PROBLEM, scrapedTags: ["A", "B", "C", "D", "E", "F"] } });
-    assert.deepEqual(cells0(p), ["A", "B", "C", "D", "+2"]);
-    assert.equal(p.el("problem-topics").children[4].title, "E, F");
+// ------------------------------------------------------------------ tags + notes (declutter, Dec 2026)
 
-    p = await boot({ problem: { ...PROBLEM, scrapedTags: [] } });
-    assert.equal(hidden(p, "problem-topics"), true);
+const tagChips = (p) => p.el("tag-summary").children.map((c) => c.textContent);
+const tagBtn = (tag) => Object.assign(new FakeElement(), { dataset: { tag } });
+
+describe("tags under the problem title", () => {
+  test("T1: LeetCode topics become the saved tags, shown as chips; button says 'Edit tags'", async () => {
+    const p = await boot();
+    assert.deepEqual(tagChips(p), ["Arrays", "Hashing"]);
+    assert.equal(p.el("btn-edit-tags").textContent, "Edit tags");
+  });
+
+  test("T2: at most 4 chips plus '+N' that lists the rest on hover", async () => {
+    const p = await boot({ problem: { ...PROBLEM, scrapedTags: ["Array", "Stack", "Tree", "Heap (Priority Queue)", "Greedy", "Math", "Sorting"] } });
+    assert.deepEqual(tagChips(p), ["Arrays", "Stack", "Trees", "Greedy", "+2"]);
+    assert.equal(p.el("tag-summary").children[4].title, "Math, Sorting");
+  });
+
+  test("T3: no topic maps to a tag -> no chips, button says 'Add tags'", async () => {
+    const p = await boot({ problem: { ...PROBLEM, scrapedTags: ["Simulation"] } });
+    assert.deepEqual(tagChips(p), []);
+    assert.equal(p.el("btn-edit-tags").textContent, "Add tags");
+  });
+
+  test("T4: the button opens the full picker ('Done') and closes it again", async () => {
+    const p = await boot();
+    await p.el("btn-edit-tags").click();
+    assert.equal(p.el("tags-container").classList.contains("hidden"), false);
+    assert.equal(p.el("btn-edit-tags").textContent, "Done");
+    await p.el("btn-edit-tags").click();
+    assert.equal(p.el("tags-container").classList.contains("hidden"), true);
+    assert.equal(p.el("btn-edit-tags").textContent, "Edit tags");
+  });
+
+  test("T5: picking or unpicking a tag in the picker updates the chips", async () => {
+    const p = await boot();
+    p.get("toggleTag")(tagBtn("Greedy"));
+    assert.deepEqual(tagChips(p), ["Arrays", "Hashing", "Greedy"]);
+    p.get("toggleTag")(tagBtn("Arrays"));
+    assert.deepEqual(tagChips(p), ["Hashing", "Greedy"]);
+  });
+
+  test("T6: tags saved in Notion or in the half-filled form show up too, without repeats", async () => {
+    const p = await boot({ local: { form_state_1: { tags: ["Trees", "Arrays"] } } });
+    assert.deepEqual(tagChips(p), ["Arrays", "Hashing", "Trees"]);
+    p.get("populateExistingData")({ tags: ["Matrix", "Trees"] });
+    assert.deepEqual(tagChips(p), ["Arrays", "Hashing", "Trees", "Matrix"]);
   });
 });
 
-function cells0(p) {
-  return p.el("problem-topics").children.map((c) => c.textContent);
-}
+describe("notes card", () => {
+  test("U1: remark and alternative methods stay folded when empty", async () => {
+    const p = await boot();
+    assert.notEqual(p.el("notes-more").open, true);
+  });
+
+  test("U2: a remark restored from the half-filled form unfolds them", async () => {
+    const p = await boot({ local: { form_state_1: { remark: "monotonic stack" } } });
+    assert.equal(p.el("input-remark").value, "monotonic stack");
+    assert.equal(p.el("notes-more").open, true);
+  });
+
+  test("U4: notes box grows to fit its text, on typing and when restored", async () => {
+    const p = await boot({ local: { form_state_1: { notes: "long" } } });
+    const notes = p.el("input-notes");
+    assert.match(notes.style.height, /px$/, "sized once the saved notes are put back");
+    notes.scrollHeight = 180;
+    await notes.dispatch("input");
+    assert.equal(notes.style.height, "180px");
+  });
+
+  test("U3: alternative methods saved in Notion unfold them", async () => {
+    const p = await boot();
+    p.get("populateExistingData")({ altMethods: ["Brute force"] });
+    assert.equal(p.el("notes-more").open, true);
+  });
+});
 
 // ------------------------------------------------------------------ summarizeCalendar
 
@@ -291,6 +355,28 @@ describe("profile card in the popup", () => {
     const p = await boot({ found: null, tabUrl: "https://leetcode.cn/problems/two-sum/" });
     assert.equal(cached(p), undefined);
     assert.equal(p.el("profile-name").textContent, "", "card never filled (it starts hidden in popup.html)");
+  });
+
+  test("K1: header chip shows the streak and avatar", async () => {
+    const p = await boot();
+    assert.equal(hidden(p, "profile-chip"), false);
+    assert.equal(p.el("profile-chip-streak").textContent, "3");
+    assert.equal(p.el("profile-chip-avatar").src, FOUND.avatar);
+    assert.equal(p.el("profile-chip").classList.contains("cold"), false);
+  });
+
+  test("K2: streak 0 grays the header chip; signed out hides it", async () => {
+    const zero = { username: "n", avatar: null, days: new Array(30).fill(0), endDate: "2026-12-18", total: 0, streak: 0, fetchedAt: NOW_MS };
+    let p = await boot({ sync: { leetcodeProfile: zero } });
+    assert.equal(p.el("profile-chip").classList.contains("cold"), true);
+    p = await boot({ found: { signedIn: false } });
+    assert.equal(hidden(p, "profile-chip"), true);
+  });
+
+  test("K3: clicking the header chip opens the progress modal (heatmap lives there now)", async () => {
+    const p = await boot();
+    await p.el("profile-chip").click();
+    assert.equal(hidden(p, "stats-modal"), false);
   });
 
   test("G7: heatmap has 30 cells, shaded by submissions, last one marked today", async () => {

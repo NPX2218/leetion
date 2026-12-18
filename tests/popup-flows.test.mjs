@@ -194,6 +194,7 @@ describe("popup saveToNotion", () => {
       url: "https://leetcode.com/problems/two-sum/",
       tags: ["Arrays", "Hashing"],
       expertise: "High",
+      reviewStep: undefined, // expertise mode: the ladder column is left alone
       notes: "my notes",
       remark: "tricky",
       altMethods: "brute force",

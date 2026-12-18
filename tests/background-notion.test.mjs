@@ -17,6 +17,7 @@ const SNAP_TS = new Date(NOW).getTime();
 const ALL_COLUMNS = [
   "Question", "S No.", "Level", "Tag", "My Expertise", "Done", "Date (of first attempt)", "Question Link",
   "Remark", "Alternative Method Tags", "Spaced Repetition", "Time Complexity", "Space Complexity", "Attempts",
+  "Review Step",
 ];
 const FULL_SCHEMA = Object.fromEntries(ALL_COLUMNS.map((c) => [c, { type: "x" }]));
 

@@ -107,6 +107,8 @@ const DATABASE_SCHEMA = {
     },
   },
   Attempts: { type: "number", number: { format: "number" } },
+  // Ladder review mode: which step (1 = first) the problem is on.
+  "Review Step": { type: "number", number: { format: "number" } },
 };
 
 // MESSAGE HANDLING
@@ -294,6 +296,7 @@ async function checkExistingProblem(data) {
       timeComplexity: props["Time Complexity"]?.select?.name || "",
       spaceComplexity: props["Space Complexity"]?.select?.name || "",
       attempts: props["Attempts"]?.number || 1,
+      reviewStep: props["Review Step"]?.number ?? null,
       hasQuestion: existingContent.hasQuestion,
     };
   } catch (error) {
@@ -942,6 +945,10 @@ function buildProperties(
   // First save is attempt 1; updates add 1 to Notion's value (nextAttemptCount)
   if (!existingPageId) properties["Attempts"] = { number: 1 };
 
+  // Ladder mode only; expertise mode leaves the column as it is.
+  if (Number.isFinite(problem.reviewStep))
+    properties["Review Step"] = { number: problem.reviewStep };
+
   // Add spaced repetition date
   console.log(
     "Leetion: spacedRepetitionDays received:",
@@ -973,7 +980,7 @@ async function nextAttemptCount(apiKey, pageId) {
  * Updates only the spaced repetition date for a page.
  */
 async function updateSpacedRepetition(data) {
-  const { apiKey, pageId, days, countAttempt } = data;
+  const { apiKey, pageId, days, countAttempt, reviewStep } = data;
 
   try {
     const properties = {};
@@ -981,6 +988,7 @@ async function updateSpacedRepetition(data) {
     // Set new spaced repetition date
     const dateStr = localDateString(days);
     properties["Spaced Repetition"] = { date: { start: dateStr } };
+    if (Number.isFinite(reviewStep)) properties["Review Step"] = { number: reviewStep };
 
     console.log("Leetion: Updating Spaced Repetition to:", dateStr);
 

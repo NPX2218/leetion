@@ -94,6 +94,15 @@ let previousView = "not-leetcode";
 /** @type {number} User's attempt count for this problem */
 let userAttemptCount = 0;
 
+/** Review settings as last loaded or saved; drives the "next review" row. */
+let reviewSettings = {};
+
+/** Ladder step stored in Notion when the popup opened (0 = new or never on the ladder). */
+let reviewStepAtOpen = 0;
+
+/** Review mode picked in the Settings view, saved on "Save settings". */
+let settingsReviewMode = "expertise";
+
 /** @type {boolean} Attempts already counted in this popup session (issue #3) */
 let attemptCountedThisSession = false;
 
@@ -112,6 +121,53 @@ function reviewIntervalFor(settings, expertise) {
   const saved = settings.reviewIntervals?.[expertise];
   if (Number.isFinite(saved)) return saved;
   return DEFAULT_REVIEW_INTERVALS[expertise] ?? DEFAULT_REVIEW_INTERVALS.Medium;
+}
+
+/**
+ * Review schedule, picked in Settings (Dec 2026):
+ *   "expertise" - next review = the Low/Medium/High days above (the default,
+ *                 so nobody's dates change unless they switch).
+ *   "ladder"    - climb fixed steps, 1-3-7-14-30 days by default. Each save
+ *                 climbs one step from where the problem was when the popup
+ *                 opened (High climbs two, Low starts over). The step is
+ *                 stored in Notion's "Review Step" column so it follows the
+ *                 problem across devices; repeat saves in one popup session
+ *                 land on the same step.
+ */
+const DEFAULT_LADDER = [1, 3, 7, 14, 30];
+const LADDER_CLIMB = { Low: 0, Medium: 1, High: 2 }; // 0 = back to step 1
+
+/** The saved ladder, or the default when it's missing or broken. */
+function ladderStepsFor(settings) {
+  const steps = settings.ladderSteps;
+  return Array.isArray(steps) && steps.length && steps.every((d) => Number.isInteger(d) && d > 0)
+    ? steps
+    : DEFAULT_LADDER;
+}
+
+/** "1, 3, 7" -> [1, 3, 7]; anything that isn't a positive whole number is dropped. */
+function parseLadder(text) {
+  const steps = String(text || "")
+    .split(/[\s,]+/)
+    .map(Number)
+    .filter((d) => Number.isInteger(d) && d > 0);
+  return steps.length ? steps : DEFAULT_LADDER;
+}
+
+/**
+ * When the problem comes back, for either mode.
+ * @param {Object} settings - { reviewMode, ladderSteps, reviewIntervals }
+ * @param {string} expertise - "Low" | "Medium" | "High"
+ * @param {number} prevStep - ladder step stored in Notion (0 = never on it)
+ * @returns {{days: number, step?: number, steps?: number[]}} days 0 = no review
+ */
+function nextReview(settings, expertise, prevStep = 0) {
+  if (settings.reviewMode !== "ladder")
+    return { days: reviewIntervalFor(settings, expertise) };
+  const steps = ladderStepsFor(settings);
+  const climb = LADDER_CLIMB[expertise] ?? 1;
+  const step = climb === 0 ? 1 : Math.min(Math.max(prevStep, 0) + climb, steps.length);
+  return { days: steps[step - 1], step, steps };
 }
 
 /**
@@ -149,6 +205,11 @@ const DOM = {
       Medium: document.getElementById("input-interval-medium"),
       High: document.getElementById("input-interval-high"),
     },
+    ladderInput: document.getElementById("input-ladder-steps"),
+    modePanels: {
+      expertise: document.getElementById("review-mode-expertise"),
+      ladder: document.getElementById("review-mode-ladder"),
+    },
     toggleApiKeyBtn: document.getElementById("btn-toggle-api-key"),
     toggleDbIdBtn: document.getElementById("btn-toggle-db-id"),
     saveBtn: document.getElementById("btn-save-settings"),
@@ -170,7 +231,8 @@ const DOM = {
     refreshBtn: document.getElementById("btn-refresh-code"),
     questionPreview: document.getElementById("question-preview"),
     metaExtra: document.getElementById("problem-meta-extra"),
-    topics: document.getElementById("problem-topics"),
+    tagSummary: document.getElementById("tag-summary"),
+    editTagsBtn: document.getElementById("btn-edit-tags"),
     // Empty/filled state containers
     codeEmpty: document.getElementById("code-empty"),
     codeFilled: document.getElementById("code-filled"),
@@ -187,6 +249,9 @@ const DOM = {
   },
   profile: {
     card: document.getElementById("profile-card"),
+    chip: document.getElementById("profile-chip"),
+    chipAvatar: document.getElementById("profile-chip-avatar"),
+    chipStreak: document.getElementById("profile-chip-streak"),
     avatar: document.getElementById("profile-avatar"),
     name: document.getElementById("profile-name"),
     sub: document.getElementById("profile-sub"),
@@ -209,12 +274,23 @@ const DOM = {
     space: document.getElementById("input-space-complexity"),
     suggestion: document.getElementById("complexity-suggestion"),
   },
+  review: {
+    ladder: document.getElementById("review-ladder"),
+    next: document.getElementById("review-next"),
+  },
   form: {
     tagsContainer: document.getElementById("tags-container"),
     notes: document.getElementById("input-notes"),
     remark: document.getElementById("input-remark"),
     altMethods: document.getElementById("input-alt-methods"),
+    more: document.getElementById("notes-more"),
     done: document.getElementById("input-done"),
+  },
+  rating: {
+    prompt: document.getElementById("rating-prompt"),
+    yes: document.getElementById("btn-rating-yes"),
+    no: document.getElementById("btn-rating-no"),
+    close: document.getElementById("btn-rating-close"),
   },
   save: {
     btn: document.getElementById("btn-save"),
@@ -281,7 +357,13 @@ async function loadSettings() {
       "notionApiKey",
       "notionDatabaseId",
       "reviewIntervals",
+      "reviewMode",
+      "ladderSteps",
     ]);
+    reviewSettings = result;
+    setSettingsReviewMode(result.reviewMode);
+    if (DOM.settings.ladderInput)
+      DOM.settings.ladderInput.value = ladderStepsFor(result).join(", ");
     if (result.notionApiKey)
       DOM.settings.apiKeyInput.value = result.notionApiKey;
     if (result.notionDatabaseId)
@@ -289,6 +371,7 @@ async function loadSettings() {
     for (const [level, input] of Object.entries(DOM.settings.intervalInputs)) {
       if (input) input.value = reviewIntervalFor(result, level);
     }
+    renderReviewPlan();
   } catch (error) {
     console.error("Error loading settings:", error);
   }
@@ -330,15 +413,9 @@ async function loadPersistedFormState(problemNumber) {
         });
       }
 
-      if (state.tags?.length) {
-        state.tags.forEach((tag) => {
-          if (!selectedTags.includes(tag)) {
-            selectedTags.push(tag);
-            const btn = document.querySelector(`[data-tag="${tag}"]`);
-            if (btn) btn.classList.add("selected");
-          }
-        });
-      }
+      selectTags(state.tags);
+      openMoreIfFilled();
+      renderReviewPlan();
 
       console.log("Leetion: Restored form state for problem", problemNumber);
     }
@@ -899,13 +976,16 @@ async function loadProfile(tab) {
 function renderProfile(profile) {
   const P = DOM.profile;
   P.card.classList.toggle("hidden", !profile);
+  P.chip?.classList.toggle("hidden", !profile);
   if (!profile) return;
 
   P.name.textContent = profile.username;
-  if (profile.avatar) P.avatar.src = profile.avatar;
+  if (profile.avatar) P.avatar.src = P.chipAvatar.src = profile.avatar;
   P.sub.textContent = `${profile.total} submission${profile.total === 1 ? "" : "s"} in the last ${profile.days.length} days`;
   P.streakCount.textContent = String(profile.streak);
   P.streak.classList.toggle("cold", profile.streak === 0);
+  P.chipStreak.textContent = String(profile.streak);
+  P.chip.classList.toggle("cold", profile.streak === 0);
 
   P.heatmap.replaceChildren();
   const endMs = Date.parse(`${profile.endDate}T00:00:00Z`);
@@ -929,18 +1009,33 @@ function renderProfile(profile) {
  * @param {string[]} scrapedTags - Tags from page
  */
 function autoSelectScrapedTags(scrapedTags) {
-  if (!scrapedTags?.length) return;
+  selectTags(
+    (scrapedTags || []).map((tag) => TAG_MAPPING[tag.toLowerCase().trim()]),
+  );
+}
 
-  scrapedTags.forEach((tag) => {
-    const normalized = tag.toLowerCase().trim();
-    const mapped = TAG_MAPPING[normalized];
+/** Adds tags to the selection (skipping blanks and repeats) and redraws the chips. */
+function selectTags(tags) {
+  for (const tag of tags || []) {
+    if (!tag || selectedTags.includes(tag)) continue;
+    selectedTags.push(tag);
+    document.querySelector(`[data-tag="${tag}"]`)?.classList.add("selected");
+  }
+  renderTagSummary();
+}
 
-    if (mapped && !selectedTags.includes(mapped)) {
-      selectedTags.push(mapped);
-      const btn = document.querySelector(`[data-tag="${mapped}"]`);
-      if (btn) btn.classList.add("selected");
-    }
-  });
+/** Notes grows with its text (no drag handle); CSS caps it and scrolls after that. */
+function fitNotes() {
+  const box = DOM.form.notes;
+  box.style.height = "auto";
+  box.style.height = `${box.scrollHeight}px`;
+}
+
+/** Remark and alternative methods sit folded under Notes; unfold when they have text. */
+function openMoreIfFilled() {
+  fitNotes();
+  if (DOM.form.more && (DOM.form.remark.value || DOM.form.altMethods.value))
+    DOM.form.more.open = true;
 }
 
 // UI UPDATES
@@ -959,7 +1054,6 @@ function updateProblemUI() {
       "difficulty-text " + problemData.difficulty.toLowerCase();
   }
   renderProblemMeta();
-  renderTopicChips(problemData.scrapedTags);
 
   // Handle CODE empty/filled states
   if (problemData.code) {
@@ -1063,15 +1157,7 @@ function escapeHtml(text) {
  * @param {Object} data - Existing data
  */
 function populateExistingData(data) {
-  if (data.tags?.length) {
-    data.tags.forEach((tag) => {
-      if (!selectedTags.includes(tag)) {
-        selectedTags.push(tag);
-        const btn = document.querySelector(`[data-tag="${tag}"]`);
-        if (btn) btn.classList.add("selected");
-      }
-    });
-  }
+  selectTags(data.tags);
 
   if (data.expertise) {
     selectedExpertise = data.expertise;
@@ -1088,6 +1174,8 @@ function populateExistingData(data) {
   if (data.altMethods?.length)
     DOM.form.altMethods.value = data.altMethods.join(", ");
   DOM.form.done.checked = data.done || false;
+  openMoreIfFilled();
+  renderReviewPlan();
 }
 
 // NOTION INTEGRATION
@@ -1136,6 +1224,8 @@ async function checkExistingEntry() {
         userAttemptCount = response.attempts;
         updateAttemptDisplay();
       }
+      reviewStepAtOpen = Number.isFinite(response.reviewStep) ? response.reviewStep : 0;
+      renderReviewPlan();
 
       if (!hasLocalState) {
         if (response.timeComplexity && DOM.complexity.time) {
@@ -1180,6 +1270,8 @@ async function saveToNotion() {
     "notionApiKey",
     "notionDatabaseId",
     "reviewIntervals",
+    "reviewMode",
+    "ladderSteps",
   ]);
 
   if (!settings.notionApiKey || !settings.notionDatabaseId) {
@@ -1197,7 +1289,7 @@ async function saveToNotion() {
 
   try {
     const cleanedCode = cleanCodeString(problemData.code);
-    const spacedRepDays = reviewIntervalFor(settings, selectedExpertise);
+    const plan = nextReview(settings, selectedExpertise, reviewStepAtOpen);
 
     const snapshotsToSave = getSnapshotsForSave();
 
@@ -1213,7 +1305,7 @@ async function saveToNotion() {
         apiKey: settings.notionApiKey,
         databaseId: settings.notionDatabaseId,
         existingPageId,
-        spacedRepetitionDays: spacedRepDays,
+        spacedRepetitionDays: plan.days,
         problem: {
           number: problemData.number,
           title: problemData.title,
@@ -1223,6 +1315,7 @@ async function saveToNotion() {
           url: problemData.url,
           tags: selectedTags,
           expertise: selectedExpertise,
+          reviewStep: plan.step, // ladder mode only; undefined leaves the column alone
           notes: DOM.form.notes.value,
           remark: DOM.form.remark.value,
           altMethods: DOM.form.altMethods.value,
@@ -1257,6 +1350,7 @@ async function saveToNotion() {
       }
       showStatus(DOM.save.status, message, "success");
 
+      if (!attemptCountedThisSession) await countSaveForRating();
       attemptCountedThisSession = true;
       if (Number.isFinite(response.attempts)) {
         userAttemptCount = response.attempts;
@@ -1279,6 +1373,44 @@ async function saveToNotion() {
   } finally {
     setSaveButtonLoading(false);
   }
+}
+
+// RATING PROMPT
+
+/**
+ * After the 10th problem saved (Dec 2026 plan to win users back): ask once,
+ * offering both "Rate it" (the store's review page) and "Send feedback" (email);
+ * x -> never again. Both are always shown on purpose: steering only happy
+ * users to the store ("review gating") goes against store review rules. Counts one save per problem per popup session, same as Attempts, so
+ * editing and re-saving doesn't count twice. Kept in sync storage so it's asked
+ * once per person, not once per device.
+ */
+const RATING_AFTER_SAVES = 10;
+const STORE_REVIEWS = {
+  chrome: "https://chromewebstore.google.com/detail/leetion/jecnakakffleikibkbkdchdipmgeahpm/reviews",
+  firefox: "https://addons.mozilla.org/firefox/addon/leetion/reviews/",
+};
+const FEEDBACK_EMAIL = "mailto:neelbansalx@gmail.com?subject=Leetion%20feedback";
+
+async function countSaveForRating() {
+  const { saveCount = 0, ratingAsked = false } = await chrome.storage.sync.get([
+    "saveCount",
+    "ratingAsked",
+  ]);
+  await chrome.storage.sync.set({ saveCount: saveCount + 1 });
+  if (!ratingAsked && saveCount + 1 >= RATING_AFTER_SAVES)
+    DOM.rating.prompt?.classList.remove("hidden");
+}
+
+/** Any answer (or x) means we never ask again. */
+async function answerRating(url) {
+  DOM.rating.prompt?.classList.add("hidden");
+  await chrome.storage.sync.set({ ratingAsked: true });
+  if (url) chrome.tabs.create({ url });
+}
+
+function storeReviewsUrl() {
+  return /firefox/i.test(navigator.userAgent || "") ? STORE_REVIEWS.firefox : STORE_REVIEWS.chrome;
 }
 
 // UI HELPERS
@@ -1359,6 +1491,9 @@ function setupEventListeners() {
   // Save settings
   DOM.settings.saveBtn?.addEventListener("click", saveSettings);
   DOM.settings.runSetupBtn?.addEventListener("click", openSetupWizard);
+  document.querySelectorAll("[data-review-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => setSettingsReviewMode(btn.dataset.reviewMode));
+  });
 
   // Refresh buttons (both filled and empty states)
   DOM.problem.refreshBtn?.addEventListener("click", refreshData);
@@ -1379,6 +1514,12 @@ function setupEventListeners() {
       persistFormState();
     });
   });
+
+  DOM.problem.editTagsBtn?.addEventListener("click", () => {
+    DOM.form.tagsContainer.classList.toggle("hidden");
+    updateEditTagsLabel();
+  });
+  DOM.profile.chip?.addEventListener("click", openStatsModal);
 
   // Expertise - with form persistence
   document.querySelectorAll(".expertise-btn").forEach((btn) => {
@@ -1403,6 +1544,7 @@ function setupEventListeners() {
   });
 
   // Form inputs - persist on input (debounced) AND blur (immediate)
+  DOM.form.notes?.addEventListener("input", fitNotes);
   DOM.form.notes?.addEventListener("input", debounce(persistFormState, 500));
   DOM.form.notes?.addEventListener("blur", persistFormState);
   DOM.form.remark?.addEventListener("input", debounce(persistFormState, 500));
@@ -1416,6 +1558,9 @@ function setupEventListeners() {
 
   // Save
   DOM.save.btn?.addEventListener("click", saveToNotion);
+  DOM.rating.yes?.addEventListener("click", () => answerRating(storeReviewsUrl()));
+  DOM.rating.no?.addEventListener("click", () => answerRating(FEEDBACK_EMAIL));
+  DOM.rating.close?.addEventListener("click", () => answerRating(null));
 
   // Stats modal
   DOM.stats.openBtn?.addEventListener("click", openStatsModal);
@@ -1433,7 +1578,7 @@ function setupEventListeners() {
   document
     .getElementById("card-question-toggle")
     .addEventListener("click", (e) => {
-      if (e.target.closest("#btn-refresh-question")) return;
+      if (e.target.closest("#btn-refresh-question, .toggle-row")) return;
       document.getElementById("card-question").classList.toggle("expanded");
     });
 }
@@ -1453,6 +1598,17 @@ function debounce(func, wait) {
   };
 }
 
+/** Highlights the picked review mode and shows its settings. */
+function setSettingsReviewMode(mode) {
+  settingsReviewMode = mode === "ladder" ? "ladder" : "expertise";
+  document.querySelectorAll("[data-review-mode]").forEach((btn) => {
+    btn.classList.toggle("selected", btn.dataset.reviewMode === settingsReviewMode);
+  });
+  for (const [name, panel] of Object.entries(DOM.settings.modePanels)) {
+    panel?.classList.toggle("hidden", name !== settingsReviewMode);
+  }
+}
+
 function toggleInputVisibility(input, btn) {
   const isPass = input.type === "password";
   input.type = isPass ? "text" : "password";
@@ -1468,11 +1624,16 @@ async function saveSettings() {
     reviewIntervals[level] = Number.isFinite(days) && days >= 0 ? days : DEFAULT_REVIEW_INTERVALS[level];
   }
 
-  const toSave = { reviewIntervals };
+  const ladderSteps = parseLadder(DOM.settings.ladderInput?.value);
+  if (DOM.settings.ladderInput) DOM.settings.ladderInput.value = ladderSteps.join(", ");
+
+  const toSave = { reviewIntervals, reviewMode: settingsReviewMode, ladderSteps };
   if (apiKey) toSave.notionApiKey = apiKey;
   if (dbId) toSave.notionDatabaseId = dbId;
 
   await chrome.storage.sync.set(toSave);
+  reviewSettings = { ...reviewSettings, ...toSave };
+  renderReviewPlan();
   showStatus(DOM.settings.status, "Settings saved!", "success");
 }
 
@@ -1507,6 +1668,7 @@ function toggleTag(btn) {
     selectedTags.push(tag);
     btn.classList.add("selected");
   }
+  renderTagSummary();
 }
 
 function selectExpertise(btn) {
@@ -1515,6 +1677,7 @@ function selectExpertise(btn) {
   });
   selectedExpertise = btn.dataset.expertise;
   btn.classList.add(`selected-${selectedExpertise.toLowerCase()}`);
+  renderReviewPlan();
 }
 
 // QUICK ACTIONS
@@ -1593,13 +1756,20 @@ async function revisitProblem() {
   const settings = await chrome.storage.sync.get([
     "notionApiKey",
     "reviewIntervals",
+    "reviewMode",
+    "ladderSteps",
   ]);
   if (!settings.notionApiKey) {
     showStatus(DOM.save.status, "Configure API key first", "error");
     return;
   }
 
-  const days = reviewIntervalFor(settings, selectedExpertise);
+  // Ladder: back to step 1. Otherwise: the days for the picked expertise.
+  const plan =
+    settings.reviewMode === "ladder"
+      ? nextReview(settings, "Low")
+      : nextReview(settings, selectedExpertise);
+  const days = plan.days;
 
   try {
     DOM.quickActions.revisit.disabled = true;
@@ -1611,6 +1781,7 @@ async function revisitProblem() {
         apiKey: settings.notionApiKey,
         pageId: existingPageId,
         days: days,
+        reviewStep: plan.step,
         countAttempt: !attemptCountedThisSession,
       },
     });
@@ -1621,6 +1792,7 @@ async function revisitProblem() {
       attemptCountedThisSession = true;
       if (Number.isFinite(response.attempts)) userAttemptCount = response.attempts;
       updateAttemptDisplay();
+      if (plan.step) reviewStepAtOpen = 0; // a save after a reset starts from step 1 again
       showStatus(
         DOM.save.status,
         `Reset! Next review in ${days} days`,
@@ -1669,24 +1841,70 @@ function renderProblemMeta() {
   DOM.problem.metaExtra.textContent = lead + parts.join(" · ");
 }
 
-// Chips past this many collapse into "+N" so the card stays one or two rows.
-const MAX_TOPIC_CHIPS = 4;
+/**
+ * "Next review in 7 days · Thu, Dec 25", plus the ladder steps in ladder mode
+ * (passed steps tinted, the step this save lands on solid).
+ */
+function renderReviewPlan() {
+  const R = DOM.review;
+  if (!R.next) return;
+  const plan = nextReview(reviewSettings, selectedExpertise, reviewStepAtOpen);
 
-/** Topic tags as gray chips under the problem title. */
-function renderTopicChips(topics) {
-  const box = DOM.problem.topics;
+  R.ladder.classList.toggle("hidden", !plan.step);
+  R.ladder.replaceChildren();
+  (plan.steps || []).forEach((days, i) => {
+    const pill = document.createElement("span");
+    const n = i + 1;
+    pill.className = `ladder-step${n < plan.step ? " passed" : ""}${n === plan.step ? " current" : ""}`;
+    pill.textContent = `${days}d`;
+    R.ladder.appendChild(pill);
+  });
+
+  if (!plan.days) {
+    R.next.textContent = "No review scheduled";
+    return;
+  }
+  const when = new Date(Date.now() + plan.days * 86400000).toLocaleDateString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
+  const lead = plan.step ? `Step ${plan.step} of ${plan.steps.length} · ` : "";
+  const inDays = plan.days === 1 ? "tomorrow" : `in ${plan.days} days`;
+  R.next.textContent = `${lead}Next review ${inDays} · ${when}`;
+}
+
+// Chips past this many collapse into "+N" so the card stays one row.
+const MAX_TAG_CHIPS = 4;
+
+/**
+ * The tags that will be saved, as chips under the problem title. They start
+ * from LeetCode's topics; "Edit tags" opens the full picker.
+ */
+function renderTagSummary() {
+  const box = DOM.problem.tagSummary;
   box.replaceChildren();
-  const list = topics || [];
-  box.classList.toggle("hidden", list.length === 0);
-  const shown = list.slice(0, MAX_TOPIC_CHIPS);
-  if (list.length > MAX_TOPIC_CHIPS) shown.push(`+${list.length - MAX_TOPIC_CHIPS}`);
+  const shown = selectedTags.slice(0, MAX_TAG_CHIPS);
+  if (selectedTags.length > MAX_TAG_CHIPS)
+    shown.push(`+${selectedTags.length - MAX_TAG_CHIPS}`);
   for (const name of shown) {
     const chip = document.createElement("span");
     chip.className = "topic-chip";
     chip.textContent = name;
-    if (name.startsWith("+")) chip.title = list.slice(MAX_TOPIC_CHIPS).join(", ");
+    if (name.startsWith("+"))
+      chip.title = selectedTags.slice(MAX_TAG_CHIPS).join(", ");
     box.appendChild(chip);
   }
+  updateEditTagsLabel();
+}
+
+function updateEditTagsLabel() {
+  const open = !DOM.form.tagsContainer.classList.contains("hidden");
+  DOM.problem.editTagsBtn.textContent = open
+    ? "Done"
+    : selectedTags.length
+      ? "Edit tags"
+      : "Add tags";
 }
 
 // COMPLEXITY SUGGESTIONS

@@ -78,6 +78,7 @@ Create a new database in Notion. Leetion adds any of these columns that are miss
 | Time Complexity         | Select                                | Time complexity     |
 | Space Complexity        | Select                                | Space complexity    |
 | Attempts                | Number                                | Attempt count       |
+| Review Step             | Number                                | Ladder review step  |
 
 Your notes and saved solutions go in the page body, not in columns.
 

@@ -105,11 +105,15 @@ body {
 
 .settings-content {
   flex: 1;
-  padding: 16px;
+  padding: 12px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 8px;
+}
+
+.settings-content .status-message {
+  margin-top: 0;
 }
 
 .footer {
@@ -221,9 +225,38 @@ body {
 
 .card {
   background: var(--bg-secondary);
-  border-radius: var(--radius-xl);
+  border-radius: 14px;
   border: 1px solid var(--border);
-  padding: 12px;
+  padding: 12px 14px;
+}
+
+/* Sentence-case card headings, same weight as the profile name */
+.card-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.card-title-block {
+  display: block;
+  margin-bottom: 8px;
+}
+
+.card-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.field-label {
+  display: block;
+  font-size: 12px;
+  color: var(--text-tertiary);
+  margin: 10px 0 6px;
+}
+
+.detected-icon {
+  color: var(--success);
 }
 
 .card-header {
@@ -237,23 +270,6 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-
-.card-indicator {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent);
-  font-size: 12px;
-}
-
-.card-indicator svg {
-  flex-shrink: 0;
-}
-.card-indicator span {
-  flex: 1;
 }
 
 .problem-title {
@@ -286,19 +302,85 @@ body {
   color: var(--hard);
 }
 
-.topic-chips {
+/* Tags that will be saved + the button that opens the full picker */
+.tag-row {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   margin-top: 10px;
 }
 
+.tag-summary {
+  display: contents;
+}
+
 .topic-chip {
-  padding: 3px 9px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-tertiary);
-  color: var(--text-secondary);
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
   font-size: 12px;
+  font-weight: 500;
+}
+
+.chip-btn {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: transparent;
+  border: 1px dashed rgba(255, 255, 255, 0.2);
+  color: var(--text-tertiary);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+
+.chip-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--text-tertiary);
+}
+
+/* Header streak chip (opens the progress modal) */
+.profile-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 4px 0 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: none;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background var(--transition);
+}
+
+.profile-chip:hover {
+  background: rgba(255, 149, 0, 0.25);
+}
+
+.profile-chip.cold {
+  background: var(--bg-tertiary);
+  color: var(--text-tertiary);
+}
+
+.profile-chip-avatar {
+  width: 22px;
+  height: 22px;
+  margin-left: 2px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--accent);
+}
+
+.profile-section {
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
 }
 
 /* Profile card + 30-day heatmap */
@@ -438,14 +520,17 @@ body {
 .tags-grid {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
 }
 
 .tag-chip {
-  padding: 6px 10px;
+  padding: 4px 10px;
   background: var(--bg-tertiary);
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: 999px;
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 500;
@@ -465,17 +550,21 @@ body {
   color: var(--accent);
 }
 
+/* Segmented control */
 .expertise-buttons {
   display: flex;
-  gap: 8px;
+  gap: 2px;
+  padding: 3px;
+  background: var(--bg-tertiary);
+  border-radius: 10px;
 }
 
 .expertise-btn {
   flex: 1;
-  padding: 8px;
-  background: var(--bg-tertiary);
+  padding: 6px;
+  background: transparent;
   border: 1px solid transparent;
-  border-radius: var(--radius-md);
+  border-radius: 8px;
   color: var(--text-secondary);
   font-size: 13px;
   font-weight: 500;
@@ -485,7 +574,7 @@ body {
 }
 
 .expertise-btn:hover {
-  background: var(--bg-elevated);
+  background: rgba(255, 255, 255, 0.06);
   color: var(--text-primary);
 }
 
@@ -503,28 +592,6 @@ body {
   background: rgba(48, 209, 88, 0.15);
   border-color: var(--easy);
   color: var(--easy);
-}
-
-.form-group {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.form-group-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.form-label {
-  display: block;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--text-tertiary);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  margin-bottom: 4px;
 }
 
 .form-input {
@@ -554,22 +621,157 @@ body {
 }
 
 .form-textarea {
-  min-height: 80px;
+  min-height: 64px;
+  max-height: 240px;
   line-height: 1.5;
-  resize: vertical;
+  resize: none;
+  overflow-y: auto;
 }
 
 .interval-row {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 8px;
+  margin-top: 12px;
 }
 
 .interval-field {
   display: flex;
   flex-direction: column;
+  gap: 6px;
+}
+
+.interval-name {
+  font-size: 12px;
+  font-weight: 600;
+}
+.interval-name.low {
+  color: var(--hard);
+}
+.interval-name.medium {
+  color: var(--medium);
+}
+.interval-name.high {
+  color: var(--easy);
+}
+
+/* Number box with a "days" unit inside it */
+.input-suffix {
+  position: relative;
+  display: block;
+}
+.input-suffix .form-input {
+  padding-right: 40px;
+  -moz-appearance: textfield;
+}
+.input-suffix .form-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+}
+.input-suffix span {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 12px;
+  color: var(--text-tertiary);
+  pointer-events: none;
+}
+
+/* Text input with the show/hide eye inside it */
+.input-wrap {
+  position: relative;
+}
+.input-wrap .form-input {
+  padding-right: 40px;
+}
+.input-wrap .btn-toggle-visibility {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.field-label-first {
+  margin-top: 4px;
+}
+
+/* Two-option switch (Settings: review schedule) */
+.segmented {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--bg-tertiary);
+  border-radius: 10px;
+}
+
+.seg-btn {
+  flex: 1;
+  padding: 7px 8px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+
+.seg-btn:hover {
+  color: var(--text-primary);
+}
+
+.seg-btn.selected {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.review-mode-panel {
+  margin-top: 4px;
+}
+
+.chip-btn-solid {
+  border-style: solid;
+  border-color: var(--border);
+  color: var(--text-secondary);
+}
+
+/* "Next review" row under How it went; ladder steps in ladder mode */
+.review-plan {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.review-ladder {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
   gap: 4px;
+  margin-bottom: 8px;
+}
+
+.ladder-step {
+  padding: 4px 0;
+  border-radius: 999px;
+  background: var(--bg-tertiary);
+  color: var(--text-tertiary);
   font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+}
+.ladder-step.passed {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.ladder-step.current {
+  background: var(--accent);
+  color: #000;
+}
+
+.review-next {
+  font-size: 12px;
   color: var(--text-secondary);
 }
 
@@ -620,6 +822,66 @@ body {
 }
 .toggle-label {
   font-size: 14px;
+}
+
+/* Smaller switch for card headers */
+.toggle-row-sm {
+  gap: 8px;
+}
+
+.toggle-switch.toggle-sm {
+  width: 34px;
+  height: 20px;
+  border-radius: 10px;
+}
+
+.toggle-switch.toggle-sm::after {
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+}
+
+.toggle-checkbox:checked + .toggle-switch.toggle-sm::after {
+  transform: translateX(14px);
+}
+
+.toggle-label-sm {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+/* Remark + alternative methods, folded under Notes */
+.notes-more {
+  margin-top: 8px;
+}
+
+.notes-more summary {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.notes-more summary::-webkit-details-marker {
+  display: none;
+}
+
+.notes-more summary::before {
+  content: "+ ";
+}
+
+.notes-more[open] summary::before {
+  content: "− ";
+}
+
+.notes-more summary:hover {
+  color: var(--text-primary);
+}
+
+.notes-more .form-input {
+  margin-top: 8px;
 }
 
 .status-message {
@@ -678,10 +940,11 @@ body {
 
 .info-card {
   display: flex;
-  gap: 12px;
-  padding: 12px;
-  background: var(--bg-tertiary);
-  border-radius: var(--radius-lg);
+  gap: 10px;
+  padding: 12px 14px;
+  background: transparent;
+  border: 1px dashed var(--border);
+  border-radius: 14px;
   color: var(--text-secondary);
   font-size: 12px;
 }
@@ -689,11 +952,6 @@ body {
 .info-card svg {
   flex-shrink: 0;
   color: var(--accent);
-}
-.info-card-content strong {
-  display: block;
-  color: var(--text-primary);
-  margin-bottom: 4px;
 }
 .info-card-content p {
   margin: 0;
@@ -767,21 +1025,15 @@ body {
 
 .complexity-row {
   display: flex;
-  gap: 12px;
+  gap: 10px;
+}
+
+.complexity-row .field-label {
+  margin-top: 0;
 }
 
 .complexity-field {
   flex: 1;
-}
-
-.form-label-sm {
-  display: block;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--text-tertiary);
-  margin-bottom: 4px;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
 }
 
 .form-select {
@@ -820,14 +1072,6 @@ body {
   font-size: 12px;
 }
 
-.snapshot-actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
-}
-
 .btn-snapshot {
   flex: 1;
   display: flex;
@@ -844,6 +1088,7 @@ body {
   cursor: pointer;
   transition: all 0.15s ease;
   width: 100%;
+  margin-top: 10px;
 }
 
 .btn-snapshot:hover {
@@ -853,15 +1098,12 @@ body {
 }
 
 .snapshot-count {
-  background: var(--bg-tertiary);
-  color: var(--text-secondary);
-  padding: 2px 8px;
-  border-radius: 10px;
-  font-size: 11px;
-  font-weight: 500;
+  color: var(--text-tertiary);
+  font-size: 12px;
 }
 
 .snapshots-list {
+  margin-top: 8px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1087,7 +1329,7 @@ body {
 }
 
 .modal-title {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
   margin: 0;
   color: var(--text-primary);
@@ -1166,36 +1408,6 @@ body {
 
 .stats-error {
   color: var(--error);
-}
-
-/* Setup Button */
-.btn-setup {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: 100%;
-  padding: 12px 16px;
-  background: var(--bg-tertiary);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  color: var(--text-secondary);
-  font-size: 14px;
-  font-weight: 500;
-  font-family: inherit;
-  cursor: pointer;
-  transition: all var(--transition);
-}
-
-.btn-setup:hover {
-  background: var(--bg-elevated);
-  color: var(--text-primary);
-  border-color: var(--accent);
-}
-
-.btn-setup svg {
-  width: 18px;
-  height: 18px;
 }
 
 /* Question Preview */
@@ -1291,6 +1503,11 @@ body {
 .card-collapsible .card-header {
   cursor: pointer;
   user-select: none;
+  margin-bottom: 0;
+}
+
+.card-collapsible.expanded .card-body {
+  margin-top: 10px;
 }
 
 .card-collapsible .card-body {
@@ -1328,4 +1545,44 @@ body {
 
 .popup-footer a:hover {
   text-decoration: underline;
+}
+
+/* "Is Leetion helping you?" - asked once, above Save */
+.rating-prompt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 8px 8px 8px 12px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+}
+
+.rating-question {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.rating-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.rating-actions .chip-btn {
+  white-space: nowrap;
+}
+
+.chip-btn.rating-yes {
+  border: none;
+  background: var(--accent);
+  color: #000;
+  font-weight: 600;
+}
+
+.chip-btn.rating-yes:hover {
+  background: var(--accent-hover);
 }
